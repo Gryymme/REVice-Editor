@@ -60,6 +60,7 @@
                 <Button x:Name="OpenVideoButton"
                         Style="{StaticResource Button.PillOpen}"
                         Content="Open video"
+                        Click="OnOpenVideoClick"
                         AutomationProperties.Name="Open video" />
                 <Button x:Name="ThemeToggleButton"
                         Style="{StaticResource Button.GearIcon}"
@@ -72,6 +73,14 @@
                                FontSize="15" />
                 </Button>
             </StackPanel>
+
+            <TextBlock x:Name="PreviewStatusText"
+                       Grid.Column="1"
+                       Margin="14,0"
+                       VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis"
+                       Foreground="{DynamicResource Brush.TextSecondary}"
+                       AutomationProperties.LiveSetting="Polite" />
 
             <!-- Top-right: Cancel (red) and Done (yellow) -->
             <StackPanel Grid.Column="2" Orientation="Horizontal">
@@ -130,7 +139,7 @@
                     <TextBlock Text="Open a video to start editing"
                                Style="{StaticResource Text.EmptyHeadline}"
                                Margin="0,0,0,6" />
-                    <TextBlock Text="Drop a video file here or click Open video in the top left."
+                    <TextBlock Text="Click Open video in the top left."
                                Style="{StaticResource Text.EmptySubtitle}" />
                 </StackPanel>
             </Border>
@@ -262,6 +271,7 @@
                                           Style="{StaticResource Toggle.PlayPause}"
                                           VerticalAlignment="Bottom"
                                           Margin="0,0,16,15"
+                                          Click="OnPlayPauseClick"
                                           AutomationProperties.Name="Play or pause video"
                                           ToolTip="Play / Pause" />
 
@@ -307,6 +317,10 @@
                                             CornerRadius="8"
                                             Background="{DynamicResource Brush.FilmstripWell}">
                                         <Grid x:Name="PopulatedTimelineLayer">
+                                            <Border x:Name="ClipPlaceholderTrack"
+                                                    Visibility="Collapsed"
+                                                    Background="{DynamicResource Brush.SliderTrackBg}"
+                                                    IsHitTestVisible="False" />
                                             <UniformGrid x:Name="FilmstripThumbnails"
                                                          Rows="1"
                                                          Columns="8"

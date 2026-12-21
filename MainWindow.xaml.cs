@@ -15,7 +15,7 @@ using System.Windows.Threading;
 namespace REViceEditor;
 
 /// <summary>
-/// UI-only preview interactions for REVice Editor:
+/// Editor interactions for REVice Editor:
 ///  - Top-left theme gear toggle preserving all editor state
 ///  - Video tab with Zoom Out/In, Add Video sample clip append, click/tap timestamp fade,
 ///    taller rounded-clipped filmstrip, and seamless rounded gray/yellow trim handles
@@ -30,7 +30,7 @@ public partial class MainWindow : Window
     private const double MinTrimGapRatio = 0.03;
     private const double HandleWidth = 14.0;
     private const double PlayheadThumbHalf = 9.0;
-    private const double ClipDurationSeconds = 84.0;
+    private const double SampleDurationSeconds = 84.0;
     private const int WmMouseHWheel = 0x020E;
     private const double MinZoom = 1.0;
     private const double MaxZoom = 3.0;
@@ -149,6 +149,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _playbackTimer.Tick += OnPlaybackTick;
         BuildAdjustButtons();
         BuildFilterThumbnails();
         BuildCropPresets();
@@ -181,6 +182,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _timestampFadeTimer.Stop();
+        ClosePreviewPlayback();
         _hwndSource?.RemoveHook(OnWindowMessage);
         base.OnClosed(e);
     }
@@ -239,7 +242,8 @@ public partial class MainWindow : Window
             }
             if (_isDraggingPlayhead)
             {
-                HideTimestampBubbleImmediate();
+                _playheadThumb?.CancelDrag();
+                e.Handled = true;
             }
         }
     }
@@ -946,6 +950,15 @@ public partial class MainWindow : Window
     {
         // Show timestamp briefly when clicking/tapping the timeline track (outside trim handles)
         if (e.OriginalSource is DependencyObject src && IsDescendantOf(src, TrimHandlesCanvas)) return;
+        if (_activeClip != null && e.OriginalSource is DependencyObject source &&
+            !IsDescendantOf(source, PlayheadSlider) && e.GetPosition(FilmstripWell).Y >= 0 &&
+            PlayheadSlider.Template.FindName("PART_Track", PlayheadSlider) is Track track)
+        {
+            // The masked filmstrip falls outside the slider's hit area. Seek to the nearest trim edge.
+            PlayheadSlider.Focus();
+            PlayheadSlider.Value = track.ValueFromPoint(e.GetPosition(track));
+            e.Handled = true;
+        }
         Dispatcher.BeginInvoke(ShowTimestampBriefly);
     }
 
@@ -977,6 +990,7 @@ public partial class MainWindow : Window
     {
         _timestampFadeTimer.Stop();
         _isDraggingPlayhead = true;
+        BeginPreviewScrub();
         UpdateTimestampBubblePositionAndText();
         PlayheadTimestampBubble.BeginAnimation(OpacityProperty, null);
         PlayheadTimestampBubble.Opacity = 1.0;
@@ -988,16 +1002,26 @@ public partial class MainWindow : Window
         if (_isDraggingPlayhead) UpdateTimestampBubblePositionAndText();
     }
 
-    private void OnPlayheadDragCompleted(object sender, DragCompletedEventArgs e) => HideTimestampBubbleImmediate();
+    private void OnPlayheadDragCompleted(object sender, DragCompletedEventArgs e) => EndPlayheadDrag();
 
     private void OnPlayheadLostMouseCapture(object sender, MouseEventArgs e)
     {
-        if (_isDraggingPlayhead) HideTimestampBubbleImmediate();
+        if (_isDraggingPlayhead) EndPlayheadDrag();
+    }
+
+    private void EndPlayheadDrag()
+    {
+        if (!_isDraggingPlayhead) return;
+        HideTimestampBubbleImmediate();
+        EndPreviewScrub();
     }
 
     private void OnPlayheadValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_isDraggingPlayhead) UpdateTimestampBubblePositionAndText();
+        if (!_suppressPlayheadClamp && !_updatingPlayheadFromPlayback)
+            SeekPreview(e.NewValue);
+        if (_isDraggingPlayhead || PlayheadTimestampBubble.Visibility == Visibility.Visible)
+            UpdateTimestampBubblePositionAndText();
     }
 
     /// <summary>
@@ -1007,10 +1031,16 @@ public partial class MainWindow : Window
     /// </summary>
     public (double MinValue, double MaxValue) GetPlayheadAllowedRange()
     {
-        double minTime = Math.Round(_trimStartRatio * ClipDurationSeconds, 1);
-        double maxTime = Math.Round(_trimEndRatio * ClipDurationSeconds, 1);
+        if (_activeClip != null)
+        {
+            double duration = _activeClip.Duration.TotalSeconds;
+            return (_trimStartRatio * duration, _trimEndRatio * duration);
+        }
+
+        double minTime = Math.Round(_trimStartRatio * SampleDurationSeconds, 1);
+        double maxTime = Math.Round(_trimEndRatio * SampleDurationSeconds, 1);
         if (_trimStartRatio <= EndpointEpsilon) minTime = 0.0;
-        if (_trimEndRatio >= 1.0 - EndpointEpsilon) maxTime = ClipDurationSeconds;
+        if (_trimEndRatio >= 1.0 - EndpointEpsilon) maxTime = SampleDurationSeconds;
         return (minTime, maxTime);
     }
 
@@ -1018,11 +1048,14 @@ public partial class MainWindow : Window
     {
         if (_suppressPlayheadClamp) return;
         var (minV, maxV) = GetPlayheadAllowedRange();
+        double previousPosition = PlayheadSlider.Value;
         _suppressPlayheadClamp = true;
         PlayheadSlider.Minimum = minV;
         PlayheadSlider.Maximum = Math.Max(minV, maxV);
         PlayheadSlider.Value = Math.Clamp(PlayheadSlider.Value, PlayheadSlider.Minimum, PlayheadSlider.Maximum);
         _suppressPlayheadClamp = false;
+        if (PlayheadSlider.Value != previousPosition)
+            SeekPreview(PlayheadSlider.Value);
     }
 
     private void HideTimestampBubbleImmediate()

@@ -110,7 +110,6 @@
                     ClipToBounds="True">
                 <Grid x:Name="PreviewMediaHost">
                     <Image x:Name="SamplePreviewImage"
-                           Source="pack://application:,,,/REViceEditor;component/Assets/Samples/sample-frame.png"
                            Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="HighQuality"
                            AutomationProperties.Name="Video preview frame" />
@@ -324,16 +323,11 @@
                                             <UniformGrid x:Name="FilmstripThumbnails"
                                                          Rows="1"
                                                          Columns="8"
-                                                         IsHitTestVisible="False">
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-01.png" Stretch="UniformToFill" />
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-02.png" Stretch="UniformToFill" />
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-03.png" Stretch="UniformToFill" />
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-04.png" Stretch="UniformToFill" />
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-05.png" Stretch="UniformToFill" />
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-06.png" Stretch="UniformToFill" />
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-07.png" Stretch="UniformToFill" />
-                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-08.png" Stretch="UniformToFill" />
-                                            </UniformGrid>
+                                                         IsHitTestVisible="False" />
+                                            <UniformGrid x:Name="ClipThumbnails"
+                                                         Rows="1"
+                                                         Visibility="Collapsed"
+                                                         IsHitTestVisible="False" />
 
                                             <Canvas x:Name="TrimVisualCanvas" IsHitTestVisible="False">
                                                 <Rectangle x:Name="TrimMaskLeft" Height="72" Width="0" Canvas.Left="0" Canvas.Top="0" Fill="{DynamicResource Brush.TrimMaskOutside}" />

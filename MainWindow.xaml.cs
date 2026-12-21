@@ -232,6 +232,25 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (SaveVideoModalOverlay.IsVisible)
+            {
+                // The save overlay can be visible while keyboard focus is still behind it.
+                if (!SaveVideoModalOverlay.IsKeyboardFocusWithin)
+                    e.Handled = true;
+                return;
+            }
+
+            if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
+                return;
+
+            e.Handled = true;
+            if (!e.IsRepeat)
+                TogglePlayback();
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             if (SaveVideoModalOverlay.Visibility == Visibility.Visible)
@@ -268,6 +287,19 @@ public partial class MainWindow : Window
 
     public void ApplyStaticPreviewState(bool isEmpty)
     {
+        bool showSample = !isEmpty && _activeClip == null;
+        bool showClip = !isEmpty && _activeClip != null;
+        if (showSample)
+        {
+            SamplePreviewImage.Source ??= new BitmapImage(new Uri("pack://application:,,,/REViceEditor;component/Assets/Samples/sample-frame.png"));
+            if (FilmstripThumbnails.Children.Count == 0)
+                AddSampleThumbnails();
+        }
+        SamplePreviewImage.Visibility = showSample ? Visibility.Visible : Visibility.Collapsed;
+        FilmstripThumbnails.Visibility = showSample ? Visibility.Visible : Visibility.Collapsed;
+        ClipPlaceholderTrack.Visibility = showClip ? Visibility.Visible : Visibility.Collapsed;
+        ClipThumbnails.Visibility = showClip ? Visibility.Visible : Visibility.Collapsed;
+
         PopulatedPreviewLayer.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
         PopulatedTimelineLayer.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
         TrimHandlesCanvas.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
@@ -324,8 +356,20 @@ public partial class MainWindow : Window
 
     public void AppendSampleClip()
     {
+        if (FilmstripThumbnails.Children.Count == 0)
+            AddSampleThumbnails();
         _clipCount++;
         FilmstripThumbnails.Columns = _clipCount * 8;
+        AddSampleThumbnails();
+        UpdateTimelineScale();
+        TimelineScrollViewer.UpdateLayout();
+        UpdateFilmstripClip();
+        UpdateTrimVisuals();
+        SyncExternalScrollBar();
+    }
+
+    private void AddSampleThumbnails()
+    {
         for (int i = 1; i <= 8; i++)
         {
             FilmstripThumbnails.Children.Add(new Image
@@ -334,11 +378,6 @@ public partial class MainWindow : Window
                 Stretch = Stretch.UniformToFill
             });
         }
-        UpdateTimelineScale();
-        TimelineScrollViewer.UpdateLayout();
-        UpdateFilmstripClip();
-        UpdateTrimVisuals();
-        SyncExternalScrollBar();
     }
 
     private void OnTimelineViewportSizeChanged(object sender, SizeChangedEventArgs e)

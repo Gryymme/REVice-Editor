@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation.Peers;
@@ -9,21 +11,28 @@ namespace REViceEditor;
 
 public partial class MainWindow
 {
-    private const string CannotOpenClip = "Couldn’t open this video. Choose a readable H.264 MP4.";
+    private const string CannotOpenClip = "Couldn’t open this video. Check the file and codec.";
+    private const string MissingCodecMessage = "Couldn’t play this video. Windows is missing a decoder.";
+    private const string CompatibilityFailed = "Couldn’t play this MKV with compatible audio.";
+    private const int WindowsCodecNotFound = unchecked((int)0xC00D109B);
+    private static readonly string[] SupportedVideoExtensions = [".mp4", ".mkv", ".mov"];
 
     private readonly DispatcherTimer _playbackTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
     private PreviewPlayback? _pendingClip;
     private PreviewPlayback? _activeClip;
+    private CancellationTokenSource? _compatiblePreviewJob;
     private bool _isPlaying;
     private bool _resumeAfterScrub;
     private bool _updatingPlayheadFromPlayback;
 
     private void OnOpenVideoClick(object sender, RoutedEventArgs e)
     {
+        string patterns = string.Join(';', SupportedVideoExtensions.Select(extension => $"*{extension}"));
         var picker = new OpenFileDialog
         {
             Title = "Open video",
-            Filter = "MP4 video (*.mp4)|*.mp4",
+            Filter = $"Video files ({patterns})|{patterns}",
+            FilterIndex = 1,
             CheckFileExists = true,
             Multiselect = false
         };
@@ -34,23 +43,29 @@ public partial class MainWindow
 
     private void OpenPreviewClip(string path)
     {
+        CancelCompatiblePreview();
         ReleaseClip(ref _pendingClip);
-        if (!string.Equals(Path.GetExtension(path), ".mp4", StringComparison.OrdinalIgnoreCase) ||
-            !Uri.TryCreate(path, UriKind.Absolute, out var source) || !source.IsFile || source.IsUnc)
+        if (!SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
+            !Uri.TryCreate(path, UriKind.Absolute, out var originalSource) || !originalSource.IsFile || originalSource.IsUnc)
         {
             SetPreviewStatus(CannotOpenClip);
             return;
         }
 
+        StagePreviewClip(originalSource);
+    }
+
+    private void StagePreviewClip(Uri originalSource, CompatiblePreview? compatiblePreview = null)
+    {
         // A candidate gets its own element so queued media events carry the identity of the source.
-        var clip = new PreviewPlayback();
+        var clip = new PreviewPlayback(originalSource, compatiblePreview);
         _pendingClip = clip;
         clip.Opened += OnPreviewClipOpened;
         clip.Failed += OnPreviewClipFailed;
         clip.Ended += OnPreviewClipEnded;
         PreviewMediaHost.Children.Add(clip.View);
         SetPreviewStatus("Opening video…");
-        clip.Open(source);
+        clip.Open();
     }
 
     private void OnPreviewClipOpened(PreviewPlayback clip)
@@ -64,9 +79,6 @@ public partial class MainWindow
         _pendingClip = null;
         _activeClip = clip;
 
-        SamplePreviewImage.Visibility = Visibility.Collapsed;
-        FilmstripThumbnails.Visibility = Visibility.Collapsed;
-        ClipPlaceholderTrack.Visibility = Visibility.Visible;
         clip.View.Visibility = Visibility.Visible;
         ApplyStaticPreviewState(isEmpty: false);
         SetTrimRange(0, 1);
@@ -74,24 +86,97 @@ public partial class MainWindow
         SetPlayheadFromPlayback(0);
         clip.Position = TimeSpan.Zero;
         SetPreviewStatus("");
+        StartClipThumbnails(clip);
     }
 
     private void OnPreviewClipFailed(PreviewPlayback clip)
     {
         if (clip == _pendingClip)
         {
+            var originalSource = clip.OriginalSource;
+            bool missingCodec = clip.DecoderError?.HResult == WindowsCodecNotFound;
+            bool usedFallback = clip.UsesCompatibleAudio;
+            if (clip.DecoderError is { } error)
+                Trace.TraceWarning("Windows preview failed (0x{0:X8}): {1}", error.HResult, error.Message);
             ReleaseClip(ref _pendingClip);
-            SetPreviewStatus(CannotOpenClip);
+
+            if (missingCodec && !usedFallback &&
+                string.Equals(Path.GetExtension(originalSource.LocalPath), ".mkv", StringComparison.OrdinalIgnoreCase))
+            {
+                if (CompatiblePreview.IsAvailable)
+                {
+                    var job = new CancellationTokenSource();
+                    _compatiblePreviewJob = job;
+                    SetPreviewStatus("Preparing compatible audio…");
+                    _ = PrepareCompatiblePreviewAsync(originalSource, job);
+                }
+                else
+                {
+                    SetPreviewStatus("Couldn’t play this MKV. Windows needs a decoder or the FFmpeg helper.");
+                }
+            }
+            else
+            {
+                SetPreviewStatus(usedFallback ? CompatibilityFailed : missingCodec ? MissingCodecMessage : CannotOpenClip);
+            }
         }
         else if (clip == _activeClip)
         {
             SetPreviewPlaying(false);
             _resumeAfterScrub = false;
             _playheadThumb?.CancelDrag();
+            ClearClipThumbnails();
             ReleaseClip(ref _activeClip);
             ApplyStaticPreviewState(isEmpty: true);
             SetPreviewStatus("Playback stopped because Windows couldn’t read the video.");
         }
+    }
+
+    private async Task PrepareCompatiblePreviewAsync(Uri originalSource, CancellationTokenSource job)
+    {
+        CompatiblePreview? preview = null;
+        CancellationToken token = job.Token;
+        try
+        {
+            try
+            {
+                preview = await Task.Run(() => CompatiblePreview.PrepareAsync(originalSource.LocalPath, token), token)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+            {
+                Trace.TraceWarning("Could not prepare compatible audio: {0}", error.Message);
+            }
+
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (_compatiblePreviewJob != job) return;
+                _compatiblePreviewJob = null;
+                if (preview == null)
+                {
+                    SetPreviewStatus(CompatibilityFailed);
+                    return;
+                }
+
+                StagePreviewClip(originalSource, preview);
+                preview = null;
+            }, DispatcherPriority.Normal).Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || Dispatcher.HasShutdownStarted)
+        {
+        }
+        finally
+        {
+            preview?.Dispose();
+            job.Dispose();
+        }
+    }
+
+    private void CancelCompatiblePreview()
+    {
+        var job = _compatiblePreviewJob;
+        _compatiblePreviewJob = null;
+        job?.Cancel();
     }
 
     private void ReleaseClip(ref PreviewPlayback? slot)
@@ -108,6 +193,8 @@ public partial class MainWindow
     private void ClosePreviewPlayback()
     {
         _playbackTimer.Stop();
+        CancelCompatiblePreview();
+        ClearClipThumbnails();
         ReleaseClip(ref _pendingClip);
         ReleaseClip(ref _activeClip);
     }
@@ -119,7 +206,9 @@ public partial class MainWindow
             peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
-    private void OnPlayPauseClick(object sender, RoutedEventArgs e)
+    private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayback();
+
+    private void TogglePlayback()
     {
         if (_activeClip == null) return;
 

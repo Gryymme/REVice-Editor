@@ -1,6 +1,10 @@
 bin/
 obj/
+/tools/PreviewCompatibility/ffmpeg.exe
 .nuget/
 .vs/
 *.user
 *.suo
+
+# Sample files
+/Sample-Video/

@@ -6,8 +6,7 @@ namespace REViceEditor;
 
 /// <summary>
 /// Application startup and Windows system theme tracking.
-/// Supports --empty (empty preview state) and --theme=light / --theme=dark
-/// purely for visual review.
+/// Starts empty and supports --sample-preview and --theme=light / --theme=dark for visual review.
 /// </summary>
 public partial class App : Application
 {
@@ -18,7 +17,8 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        bool startEmpty = e.Args.Any(arg =>
+        bool showSample = e.Args.Contains("--sample-preview", StringComparer.OrdinalIgnoreCase);
+        bool startEmpty = !showSample || e.Args.Any(arg =>
             string.Equals(arg, "--empty", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(arg, "--preview=empty", StringComparison.OrdinalIgnoreCase));
 

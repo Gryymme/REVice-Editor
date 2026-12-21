@@ -8,6 +8,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tools/**</DefaultItemExcludes>
     <ApplicationTitle>REVice Editor</ApplicationTitle>
     <Version>0.1.0</Version>
   </PropertyGroup>
@@ -19,6 +20,11 @@
     <Resource Include="Assets\Fonts\*.ttf" />
     <Content Include="Assets\Fonts\OFL.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="tools\PreviewCompatibility\ffmpeg.exe" Condition="Exists('tools\PreviewCompatibility\ffmpeg.exe')">
+      <TargetPath>ffmpeg.exe</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
 

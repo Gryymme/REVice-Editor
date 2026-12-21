@@ -4,7 +4,7 @@ Lightweight native Windows WPF/XAML video editor for opening a video, trimming, 
 
 ## Current Status
 
-**Single-video preview.** Open a local H.264 MP4 with optional AAC audio, play or pause it, and scrub within the selected trim range. The timeline uses the clip’s duration and a placeholder track. Launch with `--empty` to start without the bundled sample. See [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) for playback details and the remaining integration points.
+**Single-video preview.** The editor starts empty. Open a local MP4, MKV, or MOV with H.264 video and optional AAC audio, play or pause it, and scrub within the selected trim range. The timeline uses the clip’s duration and generates frames from the clip in the background. See [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) for tested codecs, playback details, and benchmark instructions.
 
 ## Prerequisites
 
@@ -36,8 +36,9 @@ Optional preview launch flags:
 .\bin\Release\net8.0-windows\REViceEditor.exe --theme=dark
 .\bin\Release\net8.0-windows\REViceEditor.exe --theme=light
 
-# Empty open/drop state
-.\bin\Release\net8.0-windows\REViceEditor.exe --empty
+# Bundled sample for UI review
+dotnet run -- --sample-preview
+.\bin\Release\net8.0-windows\REViceEditor.exe --sample-preview
 ```
 
 ## Release Executable Path

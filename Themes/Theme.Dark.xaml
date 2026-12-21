@@ -1,0 +1,108 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- =================================================================== -->
+    <!-- REVice Editor — Dark Theme (Follows Windows System App Theme)       -->
+    <!-- =================================================================== -->
+
+    <!-- Pure black window background, near-black floating panel -->
+    <SolidColorBrush x:Key="Brush.WindowBackground" Color="#FF000000" />
+    <SolidColorBrush x:Key="Brush.FloatingPanel" Color="#FF161618" />
+    <SolidColorBrush x:Key="Brush.FloatingPanelBorder" Color="#FF2A2A2E" />
+    <SolidColorBrush x:Key="Brush.FilmstripWell" Color="#FF0C0C0E" />
+    <SolidColorBrush x:Key="Brush.VideoFrameBg" Color="#FF050506" />
+    <SolidColorBrush x:Key="Brush.DropZoneBg" Color="#FF121214" />
+    <SolidColorBrush x:Key="Brush.DropZoneBorder" Color="#FF2C2C30" />
+
+    <!-- Segmented editing menu -->
+    <SolidColorBrush x:Key="Brush.SegmentTrack" Color="#FF222226" />
+    <SolidColorBrush x:Key="Brush.SegmentIndicator" Color="#FF3A3A40" />
+    <SolidColorBrush x:Key="Brush.SegmentIndicatorBorder" Color="#FF4A4A52" />
+
+    <!-- Top-left Open video pill (sits directly on window background) -->
+    <SolidColorBrush x:Key="Brush.OpenPillBg" Color="#FF1C1C1F" />
+    <SolidColorBrush x:Key="Brush.OpenPillHover" Color="#FF2A2A2F" />
+    <SolidColorBrush x:Key="Brush.OpenPillPressed" Color="#FF141417" />
+    <SolidColorBrush x:Key="Brush.OpenPillBorder" Color="#FF34343A" />
+
+    <!-- Theme-aware gray shared by Play/Pause and default trim controls -->
+    <SolidColorBrush x:Key="Brush.ControlGray" Color="#FF323236" />
+    <SolidColorBrush x:Key="Brush.ControlGrayHover" Color="#FF424248" />
+    <SolidColorBrush x:Key="Brush.ControlGrayPressed" Color="#FF252529" />
+    <SolidColorBrush x:Key="Brush.ControlGrayBorder" Color="#FF44444A" />
+
+    <SolidColorBrush x:Key="Brush.TrimDefault" Color="#FF6E6E73" />
+    <SolidColorBrush x:Key="Brush.TrimDefaultHover" Color="#FF8E8E93" />
+    <SolidColorBrush x:Key="Brush.TrimHandleGripDefault" Color="#FF161618" />
+
+    <!-- Active yellow trim state (when either handle moves off its endpoint) -->
+    <SolidColorBrush x:Key="Brush.TrimActive" Color="#FFFFD60A" />
+    <SolidColorBrush x:Key="Brush.TrimActiveHover" Color="#FFFFE042" />
+    <SolidColorBrush x:Key="Brush.TrimHandleGripActive" Color="#FF141416" />
+
+    <SolidColorBrush x:Key="Brush.TrimMaskOutside" Color="#B8000000" />
+
+    <!-- Top-right Cancel (red) and Done (yellow) pills -->
+    <SolidColorBrush x:Key="Brush.CancelBg" Color="#FFE53935" />
+    <SolidColorBrush x:Key="Brush.CancelHover" Color="#FFFF524E" />
+    <SolidColorBrush x:Key="Brush.CancelPressed" Color="#FFC62828" />
+    <SolidColorBrush x:Key="Brush.CancelFg" Color="#FFFFFFFF" />
+
+    <SolidColorBrush x:Key="Brush.DoneBg" Color="#FFFFD60A" />
+    <SolidColorBrush x:Key="Brush.DoneHover" Color="#FFFFE042" />
+    <SolidColorBrush x:Key="Brush.DonePressed" Color="#FFE5BF00" />
+    <SolidColorBrush x:Key="Brush.DoneFg" Color="#FF141416" />
+
+    <!-- Text & Icons -->
+    <SolidColorBrush x:Key="Brush.TextPrimary" Color="#FFF5F5F7" />
+    <SolidColorBrush x:Key="Brush.TextSecondary" Color="#FFA1A1A6" />
+    <SolidColorBrush x:Key="Brush.TextMuted" Color="#FF78787E" />
+
+    <!-- Playhead & drag-only timestamp bubble -->
+    <SolidColorBrush x:Key="Brush.PlayheadLine" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Brush.PlayheadCap" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Brush.PlayheadCapStroke" Color="#FF000000" />
+    <SolidColorBrush x:Key="Brush.TimestampBg" Color="#FF2C2C32" />
+    <SolidColorBrush x:Key="Brush.TimestampBorder" Color="#FF45454D" />
+    <SolidColorBrush x:Key="Brush.TimestampFg" Color="#FFF5F5F7" />
+
+    <!-- Visible keyboard focus indicator -->
+    <SolidColorBrush x:Key="Brush.FocusRing" Color="#FFFFD60A" />
+
+    <!-- Tool Panels: Ruler, Adjust, Filters, Crop, Audio -->
+    <SolidColorBrush x:Key="Brush.RulerTickMinor" Color="#FF4A4A52" />
+    <SolidColorBrush x:Key="Brush.RulerTickMajor" Color="#FFA8A8B0" />
+    <SolidColorBrush x:Key="Brush.RulerMarker" Color="#FFFFD60A" />
+
+    <SolidColorBrush x:Key="Brush.AdjustCircleBg" Color="#FF1E1E22" />
+    <SolidColorBrush x:Key="Brush.AdjustCircleHoverBg" Color="#FF2A2A30" />
+    <SolidColorBrush x:Key="Brush.AdjustCircleBorder" Color="#FF4A4A52" />
+    <SolidColorBrush x:Key="Brush.AdjustCircleSelectedBg" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Brush.AdjustCircleSelectedBorder" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Brush.AdjustCircleSelectedFg" Color="#FF111114" />
+
+    <!-- Filters: selected outline is WHITE in dark mode -->
+    <SolidColorBrush x:Key="Brush.FilterSelectedBorder" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Brush.FilterDefaultBorder" Color="#FF323238" />
+
+    <!-- Crop presets -->
+    <SolidColorBrush x:Key="Brush.CropBg" Color="#FF1F1F24" />
+    <SolidColorBrush x:Key="Brush.CropHoverBg" Color="#FF2C2C32" />
+    <SolidColorBrush x:Key="Brush.CropBorder" Color="#FF34343C" />
+    <SolidColorBrush x:Key="Brush.CropSelectedBg" Color="#FF35353C" />
+    <SolidColorBrush x:Key="Brush.CropSelectedBorder" Color="#FFFFD60A" />
+
+    <!-- Audio volume slider -->
+    <SolidColorBrush x:Key="Brush.SliderTrackBg" Color="#FF34343A" />
+    <SolidColorBrush x:Key="Brush.SliderTrackFill" Color="#FFFFD60A" />
+    <SolidColorBrush x:Key="Brush.SliderThumb" Color="#FFFFFFFF" />
+
+    <!-- Subtle horizontal scrollbar track & thumb -->
+    <SolidColorBrush x:Key="Brush.ScrollbarTrack" Color="#FF24242A" />
+    <SolidColorBrush x:Key="Brush.ScrollbarThumb" Color="#FF5A5A64" />
+    <SolidColorBrush x:Key="Brush.ScrollbarThumbHover" Color="#FF787884" />
+
+    <!-- Modal backdrop scrim -->
+    <SolidColorBrush x:Key="Brush.ModalScrim" Color="#B0000000" />
+
+</ResourceDictionary>

@@ -1,0 +1,942 @@
+<Window x:Class="REViceEditor.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:controls="clr-namespace:REViceEditor.Controls"
+        mc:Ignorable="d"
+        Title="REVice Editor"
+        Width="1120"
+        Height="760"
+        MinWidth="760"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="SingleBorderWindow"
+        ResizeMode="CanResize"
+        Background="{DynamicResource Brush.WindowBackground}"
+        Foreground="{DynamicResource Brush.TextPrimary}"
+        FontFamily="{StaticResource Font.Primary}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        AllowDrop="True">
+
+    <!--
+        ===================================================================
+        REVice Editor — UI-Only Multi-Tool Editor Shell
+        ===================================================================
+        CODEX HANDOFF GUIDE:
+          - Top Actions:        OpenVideoButton, ThemeToggleButton, CancelButton, DoneButton
+          - Preview / Empty:    PopulatedPreviewLayer, PreviewMediaHost, EmptyStateLayer
+          - Main Menu:          SelectedSection ("Video", "Audio", "Adjust", "Filters", "Crop")
+          - Video / Timeline:   ZoomOutButton, ZoomInButton, AddVideoButton, PlayPauseButton,
+                                PlayheadSlider, TrimStartRatio, TrimEndRatio, SetTrimRange()
+          - Audio:              AudioMuteButton, IsAudioMuted, AudioVolumeSlider (0..100),
+                                AudioChannelMode ("Default", "Stereo", "Mono")
+          - Adjust:             SelectedAdjust, AdjustValues (-10..10), AdjustRulerSlider
+          - Filters:            SelectedFilter, FilterIntensities (0..100), FilterIntensitySlider
+          - Crop:               SelectedCropPreset ("FREE", "ORIGINAL", ..., "CUSTOM")
+          - Save Modal:         SaveVideoModalOverlay, SaveQualityMode, SaveContainer, SaveBaseFileName,
+                                SaveConfirmButton, OpenClipClipGoButton
+        ===================================================================
+    -->
+
+    <Grid x:Name="RootLayout">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ROW 0: TOP PILL BUTTONS -->
+        <Grid Grid.Row="0" Margin="24,18,24,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Top-left: Open video + Settings gear (temporary live theme toggle) -->
+            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                <Button x:Name="OpenVideoButton"
+                        Style="{StaticResource Button.PillOpen}"
+                        Content="Open video"
+                        AutomationProperties.Name="Open video" />
+                <Button x:Name="ThemeToggleButton"
+                        Style="{StaticResource Button.GearIcon}"
+                        Margin="10,0,0,0"
+                        Click="OnThemeToggleClick"
+                        AutomationProperties.Name="Switch to light mode"
+                        ToolTip="Switch to light mode">
+                    <TextBlock Text="&#xE713;"
+                               Style="{StaticResource Text.IconGlyph}"
+                               FontSize="15" />
+                </Button>
+            </StackPanel>
+
+            <!-- Top-right: Cancel (red) and Done (yellow) -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <Button x:Name="CancelButton"
+                        Style="{StaticResource Button.PillCancel}"
+                        Content="Cancel"
+                        Margin="0,0,10,0"
+                        AutomationProperties.Name="Cancel" />
+                <Button x:Name="DoneButton"
+                        Style="{StaticResource Button.PillDone}"
+                        Content="Done"
+                        Click="OnDoneClick"
+                        AutomationProperties.Name="Done" />
+            </StackPanel>
+        </Grid>
+
+        <!-- ROW 1: DOMINANT CENTRAL VIDEO PREVIEW -->
+        <Grid x:Name="PreviewStage"
+              Grid.Row="1"
+              Margin="24,6,24,10">
+
+            <Border x:Name="PopulatedPreviewLayer"
+                    Background="{DynamicResource Brush.VideoFrameBg}"
+                    CornerRadius="12"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    ClipToBounds="True">
+                <Grid x:Name="PreviewMediaHost">
+                    <Image x:Name="SamplePreviewImage"
+                           Source="pack://application:,,,/REViceEditor;component/Assets/Samples/sample-frame.png"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality"
+                           AutomationProperties.Name="Video preview frame" />
+                </Grid>
+            </Border>
+
+            <Border x:Name="EmptyStateLayer"
+                    Visibility="Collapsed"
+                    MaxWidth="720"
+                    MaxHeight="420"
+                    CornerRadius="14"
+                    Background="{DynamicResource Brush.DropZoneBg}"
+                    BorderBrush="{DynamicResource Brush.DropZoneBorder}"
+                    BorderThickness="1"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch">
+                <StackPanel HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Margin="24,16">
+                    <TextBlock Text="&#xE714;"
+                               FontFamily="{StaticResource Font.Icons}"
+                               FontSize="30"
+                               Foreground="{DynamicResource Brush.TextSecondary}"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,14" />
+                    <TextBlock Text="Open a video to start editing"
+                               Style="{StaticResource Text.EmptyHeadline}"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="Drop a video file here or click Open video in the top left."
+                               Style="{StaticResource Text.EmptySubtitle}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- ROW 2: FLOATING ROUNDED BOTTOM PANEL -->
+        <Border x:Name="FloatingBottomPanel"
+                Grid.Row="2"
+                Background="{DynamicResource Brush.FloatingPanel}"
+                BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                BorderThickness="1"
+                CornerRadius="20"
+                Margin="24,4,24,18"
+                Padding="24,14,24,18"
+                SnapsToDevicePixels="True">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- CENTERED MAIN EDITING MENU -->
+                <Border x:Name="SegmentedMenuTrack"
+                        Grid.Row="0"
+                        Background="{DynamicResource Brush.SegmentTrack}"
+                        CornerRadius="20"
+                        Padding="4"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,0,12">
+                    <Grid x:Name="SegmentedMenuGrid" MinWidth="460">
+                        <Border x:Name="SegmentSelectionIndicator"
+                                Background="{DynamicResource Brush.SegmentIndicator}"
+                                BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
+                                BorderThickness="1"
+                                CornerRadius="16"
+                                Height="34"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                IsHitTestVisible="False">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="SegmentIndicatorTransform" X="0" />
+                            </Border.RenderTransform>
+                        </Border>
+
+                        <UniformGrid Rows="1" Columns="5">
+                            <RadioButton x:Name="TabVideo"
+                                         GroupName="EditorSection"
+                                         Style="{StaticResource RadioButton.SegmentOption}"
+                                         IsChecked="True"
+                                         Checked="OnSegmentChecked"
+                                         Tag="0"
+                                         AutomationProperties.Name="Video">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE714;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                    <TextBlock Text="Video" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="TabAudio"
+                                         GroupName="EditorSection"
+                                         Style="{StaticResource RadioButton.SegmentOption}"
+                                         Checked="OnSegmentChecked"
+                                         Tag="1"
+                                         AutomationProperties.Name="Audio">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE767;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                    <TextBlock Text="Audio" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="TabAdjust"
+                                         GroupName="EditorSection"
+                                         Style="{StaticResource RadioButton.SegmentOption}"
+                                         Checked="OnSegmentChecked"
+                                         Tag="2"
+                                         AutomationProperties.Name="Adjust">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE9E9;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                    <TextBlock Text="Adjust" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="TabFilters"
+                                         GroupName="EditorSection"
+                                         Style="{StaticResource RadioButton.SegmentOption}"
+                                         Checked="OnSegmentChecked"
+                                         Tag="3"
+                                         AutomationProperties.Name="Filters">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE790;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                    <TextBlock Text="Filters" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="TabCrop"
+                                         GroupName="EditorSection"
+                                         Style="{StaticResource RadioButton.SegmentOption}"
+                                         Checked="OnSegmentChecked"
+                                         Tag="4"
+                                         AutomationProperties.Name="Crop">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE7A8;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                    <TextBlock Text="Crop" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </RadioButton>
+                        </UniformGrid>
+                    </Grid>
+                </Border>
+
+                <!-- ACTIVE TOOL AREA — consistent height across all 5 tabs -->
+                <Grid x:Name="ToolPanelsHost" Grid.Row="1" Height="152">
+
+                    <!-- 1. VIDEO PANEL (Timeline above + Scrollbar & circular Zoom Out/In/Add Video row below) -->
+                    <Grid x:Name="VideoToolPanel" Visibility="Visible" VerticalAlignment="Center">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Row 0: Play/Pause left + Scrollable Timeline -->
+                        <Grid Grid.Row="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <ToggleButton x:Name="PlayPauseButton"
+                                          Grid.Column="0"
+                                          Style="{StaticResource Toggle.PlayPause}"
+                                          VerticalAlignment="Bottom"
+                                          Margin="0,0,16,15"
+                                          AutomationProperties.Name="Play or pause video"
+                                          ToolTip="Play / Pause" />
+
+                            <ScrollViewer x:Name="TimelineScrollViewer"
+                                          Grid.Column="1"
+                                          HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Disabled"
+                                          CanContentScroll="False"
+                                          PanningMode="HorizontalOnly"
+                                          PreviewMouseWheel="OnTimelinePreviewMouseWheel"
+                                          ScrollChanged="OnTimelineScrollChanged"
+                                          SizeChanged="OnTimelineViewportSizeChanged">
+                                <Grid x:Name="TimelineHost"
+                                      Height="106"
+                                      VerticalAlignment="Bottom"
+                                      PreviewMouseLeftButtonDown="OnTimelinePreviewClick">
+
+                                    <!-- Drag / brief-click timestamp bubble -->
+                                    <Canvas x:Name="TimestampOverlayCanvas"
+                                            Panel.ZIndex="6"
+                                            IsHitTestVisible="False"
+                                            ClipToBounds="False">
+                                        <Border x:Name="PlayheadTimestampBubble"
+                                                Visibility="Collapsed"
+                                                Opacity="0"
+                                                Background="{DynamicResource Brush.TimestampBg}"
+                                                BorderBrush="{DynamicResource Brush.TimestampBorder}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="7,2"
+                                                Canvas.Top="0">
+                                            <TextBlock x:Name="PlayheadTimestampText"
+                                                       Text="00:00.0"
+                                                       Style="{StaticResource Text.TimestampBubble}" />
+                                        </Border>
+                                    </Canvas>
+
+                                    <!-- Taller rounded Filmstrip Well (72px height, true RectangleGeometry clip) -->
+                                    <Border x:Name="FilmstripWell"
+                                            Margin="0,34,0,0"
+                                            Height="72"
+                                            VerticalAlignment="Bottom"
+                                            CornerRadius="8"
+                                            Background="{DynamicResource Brush.FilmstripWell}">
+                                        <Grid x:Name="PopulatedTimelineLayer">
+                                            <UniformGrid x:Name="FilmstripThumbnails"
+                                                         Rows="1"
+                                                         Columns="8"
+                                                         IsHitTestVisible="False">
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-01.png" Stretch="UniformToFill" />
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-02.png" Stretch="UniformToFill" />
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-03.png" Stretch="UniformToFill" />
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-04.png" Stretch="UniformToFill" />
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-05.png" Stretch="UniformToFill" />
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-06.png" Stretch="UniformToFill" />
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-07.png" Stretch="UniformToFill" />
+                                                <Image Source="pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-08.png" Stretch="UniformToFill" />
+                                            </UniformGrid>
+
+                                            <Canvas x:Name="TrimVisualCanvas" IsHitTestVisible="False">
+                                                <Rectangle x:Name="TrimMaskLeft" Height="72" Width="0" Canvas.Left="0" Canvas.Top="0" Fill="{DynamicResource Brush.TrimMaskOutside}" />
+                                                <Rectangle x:Name="TrimMaskRight" Height="72" Width="0" Canvas.Left="0" Canvas.Top="0" Fill="{DynamicResource Brush.TrimMaskOutside}" />
+                                                <Border x:Name="TrimSelectionOutline"
+                                                        Height="72"
+                                                        Width="0"
+                                                        Canvas.Left="0"
+                                                        Canvas.Top="0"
+                                                        BorderBrush="{DynamicResource Brush.TrimDefault}"
+                                                        BorderThickness="0,3,0,3"
+                                                        Background="Transparent" />
+                                            </Canvas>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Empty timeline placeholder -->
+                                    <Border x:Name="EmptyTimelineLayer"
+                                            Visibility="Collapsed"
+                                            Margin="0,34,0,0"
+                                            Height="72"
+                                            VerticalAlignment="Bottom"
+                                            CornerRadius="8"
+                                            Background="{DynamicResource Brush.FilmstripWell}">
+                                        <TextBlock Text="Open a video to preview the timeline"
+                                                   FontSize="12.5"
+                                                   Foreground="{DynamicResource Brush.TextMuted}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+
+                                    <!-- Playhead scrubber (clamped strictly to the INSIDE edges of trim handles) -->
+                                    <Slider x:Name="PlayheadSlider"
+                                            Style="{StaticResource Slider.PlayheadScrubber}"
+                                            Panel.ZIndex="3"
+                                            Minimum="0"
+                                            Maximum="84"
+                                            Value="22"
+                                            SmallChange="0.5"
+                                            LargeChange="5"
+                                            IsSnapToTickEnabled="False"
+                                            IsMoveToPointEnabled="True"
+                                            Margin="0,18,0,0"
+                                            VerticalAlignment="Stretch"
+                                            AutomationProperties.Name="Playback position scrubber"
+                                            ToolTip="Drag or click to scrub playhead" />
+
+                                    <!-- Seamless Rounded Outer Trim Handles -->
+                                    <Canvas x:Name="TrimHandlesCanvas"
+                                            Panel.ZIndex="4"
+                                            Margin="0,34,0,0"
+                                            Height="72"
+                                            VerticalAlignment="Bottom">
+                                        <Thumb x:Name="TrimStartHandle"
+                                               Style="{StaticResource Thumb.TrimHandleLeft}"
+                                               Height="72"
+                                               Canvas.Left="0"
+                                               Canvas.Top="0"
+                                               DragDelta="OnTrimStartDragDelta"
+                                               AutomationProperties.Name="Trim start handle"
+                                               ToolTip="Drag to adjust trim start" />
+                                        <Thumb x:Name="TrimEndHandle"
+                                               Style="{StaticResource Thumb.TrimHandleRight}"
+                                               Height="72"
+                                               Canvas.Left="0"
+                                               Canvas.Top="0"
+                                               DragDelta="OnTrimEndDragDelta"
+                                               AutomationProperties.Name="Trim end handle"
+                                               ToolTip="Drag to adjust trim end" />
+                                    </Canvas>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <!-- Row 1: Lower row below timeline — distinct horizontal ScrollBar left + 3 circular buttons right -->
+                        <Grid Grid.Row="1" Margin="60,10,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ScrollBar x:Name="TimelineHorizontalScrollBar"
+                                       Grid.Column="0"
+                                       Orientation="Horizontal"
+                                       Style="{StaticResource ScrollBar.TimelineRow}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,14,0"
+                                       Minimum="0"
+                                       Maximum="0"
+                                       ViewportSize="1"
+                                       ValueChanged="OnExternalTimelineScrollValueChanged"
+                                       AutomationProperties.Name="Timeline horizontal scrollbar" />
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="ZoomOutButton"
+                                        Style="{StaticResource Button.TimelineIcon}"
+                                        Margin="0,0,6,0"
+                                        Click="OnZoomOutClick"
+                                        ToolTip="Zoom out"
+                                        AutomationProperties.Name="Zoom out">
+                                    <TextBlock Text="&#xE71F;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                </Button>
+                                <Button x:Name="ZoomInButton"
+                                        Style="{StaticResource Button.TimelineIcon}"
+                                        Margin="0,0,6,0"
+                                        Click="OnZoomInClick"
+                                        ToolTip="Zoom in"
+                                        AutomationProperties.Name="Zoom in">
+                                    <TextBlock Text="&#xE8A3;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                </Button>
+                                <Button x:Name="AddVideoButton"
+                                        Style="{StaticResource Button.TimelineIcon}"
+                                        Margin="0,0,6,0"
+                                        ToolTip="Add video"
+                                        AutomationProperties.Name="Add video">
+                                    <TextBlock Text="&#xE710;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                </Button>
+                                <Button x:Name="RemoveVideoButton"
+                                        Style="{StaticResource Button.TimelineIcon}"
+                                        ToolTip="Remove selected video"
+                                        AutomationProperties.Name="Remove selected video">
+                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+
+                    <!-- 2. AUDIO PANEL (Single row: Mute/Unmute + bouncy Volume Slider + Default/Stereo/Mono) -->
+                    <Grid x:Name="AudioToolPanel"
+                          Visibility="Collapsed"
+                          VerticalAlignment="Center">
+                        <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <ToggleButton x:Name="AudioMuteButton"
+                                          Grid.Column="0"
+                                          Style="{StaticResource Button.MuteToggle}"
+                                          Margin="0,0,14,0"
+                                          Click="OnAudioMuteClick"
+                                          AutomationProperties.Name="Mute audio"
+                                          ToolTip="Mute audio">
+                                <Grid Width="18" Height="18">
+                                    <TextBlock x:Name="SpeakerUnmutedIcon"
+                                               Text="&#xE767;"
+                                               Style="{StaticResource Text.IconGlyph}"
+                                               FontSize="15"
+                                               Opacity="1" />
+                                    <TextBlock x:Name="SpeakerMutedIcon"
+                                               Text="&#xE74F;"
+                                               Style="{StaticResource Text.IconGlyph}"
+                                               FontSize="15"
+                                               Opacity="0" />
+                                </Grid>
+                            </ToggleButton>
+
+                            <!-- Shorter bouncy overshooting Volume Slider -->
+                            <Grid x:Name="AudioVolumeSliderHost"
+                                  Grid.Column="1"
+                                  Width="240"
+                                  VerticalAlignment="Center"
+                                  RenderTransformOrigin="0.5,0.5"
+                                  PreviewMouseLeftButtonDown="OnVolumeSliderMouseDown"
+                                  PreviewMouseMove="OnVolumeSliderMouseMove"
+                                  PreviewMouseLeftButtonUp="OnVolumeSliderMouseUp"
+                                  LostMouseCapture="OnVolumeSliderLostCapture">
+                                <Grid.RenderTransform>
+                                    <TransformGroup>
+                                        <ScaleTransform x:Name="VolumeStretchScale" ScaleX="1" ScaleY="1" />
+                                        <TranslateTransform x:Name="VolumeOvershootTranslate" X="0" />
+                                    </TransformGroup>
+                                </Grid.RenderTransform>
+                                <Slider x:Name="AudioVolumeSlider"
+                                        Style="{StaticResource Slider.AudioVolume}"
+                                        Minimum="0"
+                                        Maximum="100"
+                                        Value="100"
+                                        SmallChange="1"
+                                        LargeChange="10"
+                                        VerticalAlignment="Center"
+                                        ValueChanged="OnAudioVolumeChanged"
+                                        AutomationProperties.Name="Audio volume"
+                                        ToolTip="Volume" />
+                            </Grid>
+
+                            <TextBlock x:Name="AudioVolumeText"
+                                       Grid.Column="2"
+                                       Text="100%"
+                                       Width="44"
+                                       Margin="10,0,18,0"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Brush.TextSecondary}"
+                                       HorizontalAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Typography.NumeralAlignment="Tabular" />
+
+                            <Border Grid.Column="3"
+                                    Background="{DynamicResource Brush.SegmentTrack}"
+                                    CornerRadius="20"
+                                    Padding="4"
+                                    VerticalAlignment="Center">
+                                <Grid x:Name="AudioChannelGrid" Width="264">
+                                    <Border x:Name="AudioChannelIndicator"
+                                            Background="{DynamicResource Brush.SegmentIndicator}"
+                                            BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="16"
+                                            Height="32"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            IsHitTestVisible="False">
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="AudioChannelIndicatorTransform" X="0" />
+                                        </Border.RenderTransform>
+                                    </Border>
+                                    <UniformGrid Rows="1" Columns="3">
+                                        <RadioButton x:Name="AudioDefaultTab"
+                                                     GroupName="AudioChannel"
+                                                     Style="{StaticResource RadioButton.SegmentOption}"
+                                                     Height="32"
+                                                     IsChecked="True"
+                                                     Checked="OnAudioChannelChecked"
+                                                     Tag="0"
+                                                     Content="Default"
+                                                     AutomationProperties.Name="Default audio channel" />
+                                        <RadioButton x:Name="AudioStereoTab"
+                                                     GroupName="AudioChannel"
+                                                     Style="{StaticResource RadioButton.SegmentOption}"
+                                                     Height="32"
+                                                     Checked="OnAudioChannelChecked"
+                                                     Tag="1"
+                                                     Content="Stereo"
+                                                     AutomationProperties.Name="Stereo audio channel" />
+                                        <RadioButton x:Name="AudioMonoTab"
+                                                     GroupName="AudioChannel"
+                                                     Style="{StaticResource RadioButton.SegmentOption}"
+                                                     Height="32"
+                                                     Checked="OnAudioChannelChecked"
+                                                     Tag="2"
+                                                     Content="Mono"
+                                                     AutomationProperties.Name="Mono audio channel" />
+                                    </UniformGrid>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
+
+                    <!-- 3. ADJUST PANEL -->
+                    <StackPanel x:Name="AdjustToolPanel" Visibility="Collapsed" VerticalAlignment="Center">
+                        <TextBlock x:Name="SelectedAdjustLabel"
+                                   Text=""
+                                   Opacity="0"
+                                   Height="18"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,6" />
+
+                        <ScrollViewer x:Name="AdjustScrollViewer"
+                                      Style="{StaticResource ScrollViewer.ToolStrip}"
+                                      HorizontalAlignment="Center"
+                                      Margin="0,0,0,6">
+                            <StackPanel x:Name="AdjustButtonsRow"
+                                        Orientation="Horizontal"
+                                        Margin="4,2,4,4" />
+                        </ScrollViewer>
+
+                        <controls:RulerSlider x:Name="AdjustRulerSlider"
+                                              Opacity="0"
+                                              IsHitTestVisible="False"
+                                              Minimum="-100"
+                                              Maximum="100"
+                                              Value="0"
+                                              TickStep="1"
+                                              MajorEveryTicks="10"
+                                              TickSpacing="12"
+                                              MaxWidth="640"
+                                              HorizontalAlignment="Stretch"
+                                              AccessibleLabel="Adjustment value ruler"
+                                              ValueChanged="OnAdjustValueChanged" />
+                    </StackPanel>
+
+                    <!-- 4. FILTERS PANEL -->
+                    <StackPanel x:Name="FiltersToolPanel" Visibility="Collapsed" VerticalAlignment="Center">
+                        <TextBlock x:Name="SelectedFilterLabel"
+                                   Text="ORIGINAL"
+                                   Height="18"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,4" />
+
+                        <ScrollViewer x:Name="FiltersScrollViewer"
+                                      Style="{StaticResource ScrollViewer.ToolStrip}"
+                                      HorizontalAlignment="Center"
+                                      Margin="0,0,0,4">
+                            <StackPanel x:Name="FilterThumbnailsRow"
+                                        Orientation="Horizontal"
+                                        Margin="4,1,4,2" />
+                        </ScrollViewer>
+
+                        <controls:RulerSlider x:Name="FilterIntensitySlider"
+                                              Opacity="0"
+                                              IsHitTestVisible="False"
+                                              Minimum="0"
+                                              Maximum="100"
+                                              Value="100"
+                                              TickStep="1"
+                                              MajorEveryTicks="10"
+                                              TickSpacing="12"
+                                              MaxWidth="640"
+                                              HorizontalAlignment="Stretch"
+                                              AccessibleLabel="Filter intensity ruler"
+                                              ValueChanged="OnFilterIntensityChanged" />
+                    </StackPanel>
+
+                    <!-- 5. CROP PANEL -->
+                    <StackPanel x:Name="CropToolPanel" Visibility="Collapsed" VerticalAlignment="Center">
+                        <ScrollViewer x:Name="CropScrollViewer"
+                                      Style="{StaticResource ScrollViewer.ToolStrip}"
+                                      HorizontalAlignment="Center"
+                                      ScrollChanged="OnCropScrollChanged"
+                                      SizeChanged="OnCropLayoutChanged">
+                            <Grid x:Name="CropRowHost" Margin="4,4,4,6">
+                                <StackPanel x:Name="CropPresetsRow" Orientation="Horizontal" />
+                                <Canvas x:Name="CropOverlayCanvas" IsHitTestVisible="False">
+                                    <Border x:Name="CropSelectionOverlay"
+                                            CornerRadius="8"
+                                            Height="58"
+                                            Width="62"
+                                            BorderBrush="{DynamicResource Brush.CropSelectedBorder}"
+                                            BorderThickness="2"
+                                            Background="Transparent"
+                                            Canvas.Left="0"
+                                            Canvas.Top="0">
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="CropOverlayTransform" X="0" />
+                                        </Border.RenderTransform>
+                                    </Border>
+                                </Canvas>
+                            </Grid>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- SAVE VIDEO MODAL POP-UP (opened when Done is clicked)           -->
+        <!-- =============================================================== -->
+        <Grid x:Name="SaveVideoModalOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="100"
+              Background="{DynamicResource Brush.ModalScrim}"
+              MouseLeftButtonDown="OnSaveModalBackdropClick">
+            <Border x:Name="SaveVideoModalCard"
+                    Width="470"
+                    CornerRadius="18"
+                    Background="{DynamicResource Brush.FloatingPanel}"
+                    BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                    BorderThickness="1"
+                    Padding="28,24,28,24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0.5,0.5"
+                    MouseLeftButtonDown="OnSaveModalCardClick">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="SaveModalCardScale" ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
+                <StackPanel>
+                    <!-- Header: REVICE EDITOR eyebrow above Save Video heading -->
+                    <TextBlock Text="REVICE EDITOR"
+                               FontSize="10.5"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Brush.TextMuted}"
+                               Margin="0,0,0,3" />
+                    <TextBlock Text="Save Video"
+                               FontSize="22"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource Brush.TextPrimary}"
+                               Margin="0,0,0,18" />
+
+                    <!-- Quality segmented pill (full content width) -->
+                    <Border Background="{DynamicResource Brush.SegmentTrack}"
+                            CornerRadius="20"
+                            Padding="4"
+                            Margin="0,0,0,20">
+                        <Grid x:Name="SaveQualityGrid" SizeChanged="OnSaveQualityGridSizeChanged">
+                            <Border x:Name="SaveQualityIndicator"
+                                    Background="{DynamicResource Brush.SegmentIndicator}"
+                                    BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
+                                    BorderThickness="1"
+                                    CornerRadius="16"
+                                    Height="34"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    IsHitTestVisible="False">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="SaveQualityIndicatorTransform" X="0" />
+                                </Border.RenderTransform>
+                            </Border>
+                            <UniformGrid Rows="1" Columns="2">
+                                <RadioButton x:Name="SaveQualityOriginalTab"
+                                             GroupName="SaveQuality"
+                                             Style="{StaticResource RadioButton.SegmentOption}"
+                                             IsChecked="True"
+                                             Checked="OnSaveQualityChecked"
+                                             Tag="0"
+                                             Content="Save in Original Quality"
+                                             AutomationProperties.Name="Save in Original Quality" />
+                                <RadioButton x:Name="SaveQualityCustomTab"
+                                             GroupName="SaveQuality"
+                                             Style="{StaticResource RadioButton.SegmentOption}"
+                                             Checked="OnSaveQualityChecked"
+                                             Tag="1"
+                                             Content="Custom"
+                                             AutomationProperties.Name="Custom quality" />
+                            </UniformGrid>
+                        </Grid>
+                    </Border>
+
+                    <!-- Custom export settings (shown ONLY when Custom is selected; selections persist) -->
+                    <StackPanel x:Name="SaveCustomOptionsPanel"
+                                Visibility="Collapsed"
+                                Margin="0,0,0,18">
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Resolution"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox x:Name="SaveResolutionCombo"
+                                      Grid.Column="1"
+                                      Style="{StaticResource ComboBox.ModalDropdown}"
+                                      SelectedIndex="0"
+                                      AutomationProperties.Name="Export resolution">
+                                <ComboBoxItem Content="Same as source" />
+                                <ComboBoxItem Content="720p" />
+                                <ComboBoxItem Content="1080p" />
+                                <ComboBoxItem Content="1440p" />
+                                <ComboBoxItem Content="2160p" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Frame rate"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox x:Name="SaveFrameRateCombo"
+                                      Grid.Column="1"
+                                      Style="{StaticResource ComboBox.ModalDropdown}"
+                                      SelectedIndex="0"
+                                      AutomationProperties.Name="Export frame rate">
+                                <ComboBoxItem Content="Same as source" />
+                                <ComboBoxItem Content="24 fps" />
+                                <ComboBoxItem Content="30 fps" />
+                                <ComboBoxItem Content="60 fps" />
+                            </ComboBox>
+                        </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Quality"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox x:Name="SaveQualityCombo"
+                                      Grid.Column="1"
+                                      Style="{StaticResource ComboBox.ModalDropdown}"
+                                      SelectedIndex="2"
+                                      AutomationProperties.Name="Export quality">
+                                <ComboBoxItem Content="Low" />
+                                <ComboBoxItem Content="Medium" />
+                                <ComboBoxItem Content="High" />
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- Save video as: inline editable hyperlink filename -->
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,18" VerticalAlignment="Center">
+                        <TextBlock Text="Save video as:"
+                                   FontSize="13.5"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <Button x:Name="SaveFilenameLink"
+                                Style="{StaticResource Button.FilenameLink}"
+                                Content="Sample Video.mp4"
+                                Click="OnSaveFilenameLinkClick"
+                                ToolTip="Click to rename video"
+                                AutomationProperties.Name="Rename output video file" />
+                        <TextBox x:Name="SaveFilenameTextBox"
+                                 Visibility="Collapsed"
+                                 Width="190"
+                                 FontSize="13"
+                                 FontWeight="Medium"
+                                 Padding="6,3"
+                                 Background="{DynamicResource Brush.SegmentTrack}"
+                                 Foreground="{DynamicResource Brush.TextPrimary}"
+                                 BorderBrush="{DynamicResource Brush.TrimActive}"
+                                 BorderThickness="1"
+                                 KeyDown="OnSaveFilenameKeyDown"
+                                 LostFocus="OnSaveFilenameLostFocus"
+                                 AutomationProperties.Name="Output video filename" />
+                    </StackPanel>
+
+                    <!-- File Container row -->
+                    <Grid Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="File Container"
+                                   FontSize="13.5"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   VerticalAlignment="Center" />
+                        <Border Grid.Column="1"
+                                Background="{DynamicResource Brush.SegmentTrack}"
+                                CornerRadius="16"
+                                Padding="3">
+                            <Grid x:Name="SaveContainerGrid" Width="186" SizeChanged="OnSaveContainerGridSizeChanged">
+                                <Border x:Name="SaveContainerIndicator"
+                                        Background="{DynamicResource Brush.SegmentIndicator}"
+                                        BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
+                                        BorderThickness="1"
+                                        CornerRadius="13"
+                                        Height="28"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Center"
+                                        IsHitTestVisible="False">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform x:Name="SaveContainerIndicatorTransform" X="0" />
+                                    </Border.RenderTransform>
+                                </Border>
+                                <UniformGrid Rows="1" Columns="3">
+                                    <RadioButton x:Name="ContainerMp4Tab"
+                                                 GroupName="SaveContainer"
+                                                 Style="{StaticResource RadioButton.SegmentOption}"
+                                                 Height="28"
+                                                 IsChecked="True"
+                                                 Checked="OnSaveContainerChecked"
+                                                 Tag="0"
+                                                 Content="MP4"
+                                                 AutomationProperties.Name="MP4 container" />
+                                    <RadioButton x:Name="ContainerMovTab"
+                                                 GroupName="SaveContainer"
+                                                 Style="{StaticResource RadioButton.SegmentOption}"
+                                                 Height="28"
+                                                 Checked="OnSaveContainerChecked"
+                                                 Tag="1"
+                                                 Content="MOV"
+                                                 AutomationProperties.Name="MOV container" />
+                                    <RadioButton x:Name="ContainerMkvTab"
+                                                 GroupName="SaveContainer"
+                                                 Style="{StaticResource RadioButton.SegmentOption}"
+                                                 Height="28"
+                                                 Checked="OnSaveContainerChecked"
+                                                 Tag="2"
+                                                 Content="MKV"
+                                                 AutomationProperties.Name="MKV container" />
+                                </UniformGrid>
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <!-- Convert file type using ClipClipGO row -->
+                    <Grid Margin="0,0,0,26">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Convert file type using ClipClipGO"
+                                   FontSize="13"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="OpenClipClipGoButton"
+                                Grid.Column="1"
+                                Style="{StaticResource Button.PillOpen}"
+                                Height="30"
+                                Padding="14,0"
+                                FontSize="12"
+                                Content="Open ClipClipGO"
+                                AutomationProperties.Name="Open ClipClipGO" />
+                    </Grid>
+
+                    <!-- Bottom-right Cancel (red) and Save (yellow) -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button x:Name="SaveModalCancelButton"
+                                Style="{StaticResource Button.PillCancel}"
+                                Content="Cancel"
+                                Margin="0,0,10,0"
+                                Click="OnSaveModalCancelClick"
+                                AutomationProperties.Name="Cancel saving" />
+                        <Button x:Name="SaveConfirmButton"
+                                Style="{StaticResource Button.PillDone}"
+                                Content="Save"
+                                AutomationProperties.Name="Save video" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

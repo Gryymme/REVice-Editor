@@ -21,6 +21,8 @@ internal sealed class PreviewPlayback : IDisposable
     private readonly DispatcherTimer _openTimeout = new() { Interval = TimeSpan.FromSeconds(20) };
     // The timeline clip owns this copy across player switches.
     private readonly CompatiblePreview? _compatiblePreview;
+    private double _volume = 1.0;
+    private bool _isMuted;
 
     public PreviewPlayback(Uri originalSource, CompatiblePreview? compatiblePreview = null)
     {
@@ -40,8 +42,27 @@ internal sealed class PreviewPlayback : IDisposable
     /// <summary>The selected file for source reads and future export.</summary>
     public Uri OriginalSource { get; }
     public bool UsesCompatibleAudio => _compatiblePreview != null;
+    public CompatiblePreview? ActivePreviewCopy => _compatiblePreview;
     public Exception? DecoderError { get; private set; }
     public TimeSpan Duration { get; private set; }
+    public double Volume
+    {
+        get => _volume;
+        set
+        {
+            _volume = Math.Clamp(value, 0.0, 1.0);
+            _media.Volume = _volume;
+        }
+    }
+    public bool IsMuted
+    {
+        get => _isMuted;
+        set
+        {
+            _isMuted = value;
+            _media.IsMuted = _isMuted;
+        }
+    }
     public TimeSpan Position
     {
         get => _media.Position;
@@ -51,6 +72,8 @@ internal sealed class PreviewPlayback : IDisposable
     public void Open()
     {
         _openTimeout.Start();
+        _media.Volume = _volume;
+        _media.IsMuted = _isMuted;
         _media.Source = _compatiblePreview?.PlaybackUri ?? OriginalSource;
         _media.Pause();
     }
@@ -69,6 +92,8 @@ internal sealed class PreviewPlayback : IDisposable
         }
 
         Duration = duration.TimeSpan;
+        _media.Volume = _volume;
+        _media.IsMuted = _isMuted;
         Opened?.Invoke(this);
     }
 

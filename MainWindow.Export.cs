@@ -33,11 +33,10 @@ public partial class MainWindow
             ExportPlanText.Text = "Open a video to save.";
             return;
         }
-        if (IsAudioMuted || Math.Abs(AudioVolume - 100) > .001 || AudioChannelMode != "Default" ||
-            AdjustValues.Values.Any(value => Math.Abs(value) > .001) || SelectedFilter != "ORIGINAL" ||
+        if (AdjustValues.Values.Any(value => Math.Abs(value) > .001) || SelectedFilter != "ORIGINAL" ||
             SelectedCropPreset is not ("FREE" or "ORIGINAL"))
         {
-            ExportPlanText.Text = "This export supports trimming. Reset the audio, adjustment, filter, and crop options to save the timeline.";
+            ExportPlanText.Text = "This export supports trimming and audio settings. Reset the adjustment, filter, and crop options to save the timeline.";
             return;
         }
         if (!ExportTools.Available)
@@ -133,10 +132,12 @@ public partial class MainWindow
             1 => "24", 2 => "30", 3 => "60", 4 => "24000/1001", 5 => "30000/1001", 6 => "60000/1001", _ => null
         };
         string? codec = SaveCodecCombo.SelectedIndex switch { 1 => "h264", 2 => "hevc", 3 => "vp9", _ => null };
+        double effectiveVolume = IsAudioMuted ? 0.0 : Math.Clamp(AudioVolume / 100.0, 0.0, 1.0);
         return _selectedSaveQualityIndex == 0
-            ? new ExportSettings(SaveContainer.ToLowerInvariant(), false)
+            ? new ExportSettings(SaveContainer.ToLowerInvariant(), false, AudioVolume: effectiveVolume, AudioChannelMode: AudioChannelMode)
             : new ExportSettings(SaveContainer.ToLowerInvariant(), true, resolution, rate, SaveQualityCombo.SelectedIndex, codec,
-                KeepCompatibleVideo: SaveCodecCombo.SelectedIndex == 4 && resolution == 0 && rate == null && SaveQualityCombo.SelectedIndex == 1);
+                KeepCompatibleVideo: SaveCodecCombo.SelectedIndex == 4 && resolution == 0 && rate == null && SaveQualityCombo.SelectedIndex == 1,
+                AudioVolume: effectiveVolume, AudioChannelMode: AudioChannelMode);
     }
 
     private void RefreshExportPlan()
@@ -150,7 +151,8 @@ public partial class MainWindow
             _alternateContainer = new[] { "mkv", "mp4", "mov" }.Where(c => c != plan.Settings.Container)
                 .FirstOrDefault(c =>
                 {
-                    var candidate = ExportPlanner.Create(_exportCuts, new ExportSettings(c, false), _exportEncoders);
+                    var candidate = ExportPlanner.Create(_exportCuts, new ExportSettings(c, false,
+                        AudioVolume: plan.Settings.AudioVolume, AudioChannelMode: plan.Settings.AudioChannelMode), _exportEncoders);
                     return candidate.Blocked == null && !candidate.NeedsApproval && candidate.Chapters.Length >= plan.Chapters.Length;
                 });
         }
@@ -161,10 +163,13 @@ public partial class MainWindow
             string action = plan.Cuts.Length > 1 ? "High-quality join" : "High-quality export";
             notes.Add(plan.Settings.Custom ? plan.Suggestion : $"{action} · {plan.Suggestion}");
             notes.AddRange(plan.Streams.Select(StreamDescription));
+            foreach (var audio in plan.Streams.Where(s => !s.Copy && s.Kind == "audio"))
+                notes.Add($"Track {audio.Track + 1} output: {audio.Codec.ToUpperInvariant()}, {audio.Channels} channels ({audio.Layout}), {audio.SampleRate} Hz, {ExportPlanner.AudioDescription(audio)}.");
         }
         else notes.Add($"Copies {plan.Streams.Length} original track(s) over {plan.Duration:F2} seconds with source timing.");
         if (plan.Chapters.Length > 0) notes.Add($"Preserves {plan.Chapters.Length} chapter(s) on the edited timeline.");
         if (plan.ReviewNotice.Length > 0) notes.Add(plan.ReviewNotice);
+        if (plan.NeedsApproval && plan.Blocked == null) notes.Add("Clicking Save authorizes this plan.");
         ExportPlanText.Text = plan.Blocked ?? string.Join("\n", notes);
         ExportSizeText.Text = plan.Size;
         ExportAlternativeButton.Visibility = _alternateContainer != null ? Visibility.Visible : Visibility.Collapsed;
@@ -185,7 +190,13 @@ public partial class MainWindow
 
     private async void OnExportSaveClick(object sender, RoutedEventArgs e)
     {
-        if (_exportJob != null || _displayedExportPlan is not { } plan || plan.Blocked != null) return;
+        if (_exportJob != null) return;
+        if (_displayedExportPlan is not { } plan || plan.Settings != CurrentExportSettings())
+        {
+            RefreshExportPlan();
+            return;
+        }
+        if (plan.Blocked != null) return;
 
         CommitInlineFilenameEdit();
         string extension = plan.Settings.Container;
@@ -205,19 +216,7 @@ public partial class MainWindow
             return;
         }
 
-        if (plan.NeedsApproval)
-        {
-            string summary = string.Join("\n", plan.Streams.Select(StreamDescription));
-            if (plan.Streams.Any(s => !s.Copy && s.Kind == "video")) summary += "\n" + plan.Suggestion;
-            foreach (var audio in plan.Streams.Where(s => !s.Copy && s.Kind == "audio"))
-                summary += $"\nTrack {audio.Track + 1} output: {audio.Codec.ToUpperInvariant()}, {audio.Channels} channels ({audio.Layout}), {audio.SampleRate} Hz, {ExportPlanner.AudioDescription(audio)}.";
-            if (plan.Chapters.Length > 0) summary += $"\nPreserves {plan.Chapters.Length} chapter(s).";
-            if (plan.ReviewNotice.Length > 0) summary += "\n" + plan.ReviewNotice;
-            summary += $"\n\nOutput: {extension.ToUpperInvariant()}, {plan.Duration:F2} seconds\nEstimated file size: {plan.Size}\n\nApprove this plan and save?";
-            if (MessageBox.Show(this, summary, "Approve export", MessageBoxButton.YesNo, MessageBoxImage.Question,
-                MessageBoxResult.No) != MessageBoxResult.Yes) return;
-        }
-
+        // Plan is displayed directly in the Save Video dialog before Save is clicked; no second approval prompt.
         var job = new CancellationTokenSource();
         _exportJob = job;
         ExportProgress.Value = 0;

@@ -43,6 +43,7 @@ public partial class App : Application
 
         var window = new MainWindow();
         window.ApplyStaticPreviewState(isEmpty: startEmpty);
+        window.RestoreSavedWindowState();
         MainWindow = window;
         window.Show();
     }

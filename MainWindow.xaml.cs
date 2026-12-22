@@ -105,6 +105,8 @@ public partial class MainWindow : Window
     private bool _suppressTimelineScrollSync;
     private bool _suppressPlayheadClamp;
     private bool _isClosingSaveModal;
+    private bool _isClosingAddModal;
+    private bool _userEditedSaveFileName;
     private HwndSource? _hwndSource;
     private string _saveBaseFileName = "Sample Video";
     private Thumb? _playheadThumb;
@@ -133,7 +135,7 @@ public partial class MainWindow : Window
     {
         1 => "Stereo",
         2 => "Mono",
-        _ => "Default"
+        _ => "Same as source"
     };
     public double TrimStartRatio => _selectedClip is { } clip ? clip.TrimStart / clip.Duration : _trimStartRatio;
     public double TrimEndRatio => _selectedClip is { } clip ? clip.TrimEnd / clip.Duration : _trimEndRatio;
@@ -161,6 +163,7 @@ public partial class MainWindow : Window
         };
         TimelineHost.LayoutUpdated += (_, _) =>
         {
+            UpdatePlayheadOverlayLine();
             if (PlayheadTimestampBubble.IsVisible)
                 PositionTimestampBubble();
         };
@@ -180,13 +183,78 @@ public partial class MainWindow : Window
         UpdateFilmstripClip();
         UpdateSegmentIndicator(animate: false);
         UpdateAudioChannelIndicator(animate: false);
+        UpdateHistoryPillLayout(animate: false);
+        UpdateHistoryButtons();
+        UpdateStatusTextBounds();
         UpdateTrimVisuals();
         UpdateCropOverlay(animate: false);
         HookPlayheadThumbEvents();
     }
 
+    private static readonly string WindowStateFilePath = System.IO.Path.Combine(AppContext.BaseDirectory, "window-state.txt");
+    private WindowState _lastNonMinimizedState = WindowState.Normal;
+    private bool _restoringWindowState;
+    private bool _restoreMaximizedOnUnminimize;
+
+    public void RestoreSavedWindowState()
+    {
+        try
+        {
+            if (!System.IO.File.Exists(WindowStateFilePath)) return;
+            string saved = System.IO.File.ReadAllText(WindowStateFilePath).Trim();
+            string[] parts = saved.Split('|', 2, StringSplitOptions.TrimEntries);
+            if (!Enum.TryParse<WindowState>(parts[0], true, out var target)) return;
+
+            _restoringWindowState = true;
+            if (parts.Length == 2 && Enum.TryParse<WindowState>(parts[1], true, out var restore) && restore != WindowState.Minimized)
+                _lastNonMinimizedState = restore;
+            else if (target != WindowState.Minimized)
+                _lastNonMinimizedState = target;
+
+            _restoreMaximizedOnUnminimize = target == WindowState.Minimized && _lastNonMinimizedState == WindowState.Maximized;
+            WindowState = target;
+            _restoringWindowState = false;
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) { }
+    }
+
+    public void SaveWindowState()
+    {
+        if (_restoringWindowState) return;
+        try
+        {
+            if (WindowState != WindowState.Minimized) _lastNonMinimizedState = WindowState;
+            string content = WindowState == WindowState.Minimized
+                ? $"{WindowState.Minimized}|{_lastNonMinimizedState}"
+                : WindowState.ToString();
+            System.IO.File.WriteAllText(WindowStateFilePath, content);
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) { }
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (_isLoaded && !_restoringWindowState)
+        {
+            if (_restoreMaximizedOnUnminimize && WindowState == WindowState.Normal)
+            {
+                _restoreMaximizedOnUnminimize = false;
+                _restoringWindowState = true;
+                WindowState = WindowState.Maximized;
+                _restoringWindowState = false;
+            }
+            else if (WindowState != WindowState.Minimized)
+            {
+                _restoreMaximizedOnUnminimize = false;
+            }
+            SaveWindowState();
+        }
+    }
+
     protected override void OnClosed(EventArgs e)
     {
+        SaveWindowState();
         _timestampFadeTimer.Stop();
         CancelExportInspection();
         ClosePreviewPlayback();
@@ -219,10 +287,13 @@ public partial class MainWindow : Window
     private void OnLayoutUpdated(object sender, SizeChangedEventArgs e)
     {
         if (!_isLoaded) return;
+        if (WindowState != WindowState.Minimized) _lastNonMinimizedState = WindowState;
         UpdateTimelineScale();
         UpdateFilmstripClip();
         UpdateSegmentIndicator(animate: false);
         UpdateAudioChannelIndicator(animate: false);
+        UpdateHistoryPillLayout(animate: false);
+        UpdateStatusTextBounds();
         UpdateTrimVisuals();
         UpdateCropOverlay(animate: false);
         if (SaveVideoModalOverlay.Visibility == Visibility.Visible)
@@ -238,12 +309,30 @@ public partial class MainWindow : Window
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+        bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt;
+        if (ctrl && !alt && (e.Key == Key.Z || e.Key == Key.Y))
+        {
+            if (SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+                return;
+            if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
+                return;
+
+            if (e.Key == Key.Y || shift)
+                Redo();
+            else
+                Undo();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
         {
-            if (SaveVideoModalOverlay.IsVisible)
+            if (SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
             {
-                // The save overlay can be visible while keyboard focus is still behind it.
-                if (!SaveVideoModalOverlay.IsKeyboardFocusWithin)
+                // Keep Space from toggling playback behind modal overlays.
+                if (!(SaveVideoModalOverlay.IsVisible ? SaveVideoModalOverlay : AddVideoModalOverlay).IsKeyboardFocusWithin)
                     e.Handled = true;
                 return;
             }
@@ -259,9 +348,16 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
+            // Dismiss the topmost active pop-up (Save Video sits above Add Video) and consume Esc so main Cancel never runs.
             if (SaveVideoModalOverlay.Visibility == Visibility.Visible)
             {
                 CloseSaveModal();
+                e.Handled = true;
+                return;
+            }
+            if (AddVideoModalOverlay.Visibility == Visibility.Visible)
+            {
+                CloseAddVideoModal();
                 e.Handled = true;
                 return;
             }
@@ -277,6 +373,133 @@ public partial class MainWindow : Window
                 else _playheadThumb?.CancelDrag();
                 e.Handled = true;
             }
+        }
+    }
+
+    private void OnEmptyStateClick(object sender, MouseButtonEventArgs e)
+    {
+        if (EmptyStateLayer.Visibility != Visibility.Visible) return;
+        ChooseVideo(false);
+        e.Handled = true;
+    }
+
+    private void OnEmptyStateKeyDown(object sender, KeyEventArgs e)
+    {
+        if (EmptyStateLayer.Visibility != Visibility.Visible) return;
+        if (e.Key is Key.Enter or Key.Space)
+        {
+            ChooseVideo(false);
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowDragOver(object sender, DragEventArgs e)
+    {
+        bool canAccept = (EmptyStateLayer.Visibility == Visibility.Visible || AddVideoModalOverlay.Visibility == Visibility.Visible)
+            && SaveVideoModalOverlay.Visibility != Visibility.Visible;
+        if (!canAccept || !e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        bool supported = files is { Length: > 0 } && SupportedVideoExtensions.Contains(
+            System.IO.Path.GetExtension(files[0]), StringComparer.OrdinalIgnoreCase);
+        e.Effects = supported ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnWindowDrop(object sender, DragEventArgs e)
+    {
+        bool isAdd = AddVideoModalOverlay.Visibility == Visibility.Visible;
+        bool isEmpty = EmptyStateLayer.Visibility == Visibility.Visible;
+        if ((!isAdd && !isEmpty) || SaveVideoModalOverlay.Visibility == Visibility.Visible) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
+
+        e.Handled = true;
+        if (isAdd) CloseAddVideoModal(animate: false);
+        RequestOpen(files[0], append: isAdd);
+    }
+
+    public void OpenAddVideoModal()
+    {
+        if (_clips.Count == 0 || SaveVideoModalOverlay.Visibility == Visibility.Visible) return;
+        if (_isPlaying) SetPreviewPlaying(false);
+        _isClosingAddModal = false;
+        AddVideoModalOverlay.BeginAnimation(OpacityProperty, null);
+        AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        AddVideoModalOverlay.Opacity = 0.0;
+        AddVideoModalCardScale.ScaleX = 0.94;
+        AddVideoModalCardScale.ScaleY = 0.94;
+        AddVideoModalOverlay.Visibility = Visibility.Visible;
+        AddVideoModalCard.Focus();
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        AddVideoModalOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+        AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+    }
+
+    public void CloseAddVideoModal(bool animate = true)
+    {
+        if (_isClosingAddModal || AddVideoModalOverlay.Visibility != Visibility.Visible) return;
+        if (!animate)
+        {
+            AddVideoModalOverlay.BeginAnimation(OpacityProperty, null);
+            AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            AddVideoModalOverlay.Visibility = Visibility.Collapsed;
+            AddVideoModalOverlay.Opacity = 1.0;
+            AddVideoModalCardScale.ScaleX = 1.0;
+            AddVideoModalCardScale.ScaleY = 1.0;
+            return;
+        }
+
+        _isClosingAddModal = true;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var fadeOut = new DoubleAnimation(AddVideoModalOverlay.Opacity, 0.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease };
+        fadeOut.Completed += (_, _) =>
+        {
+            _isClosingAddModal = false;
+            AddVideoModalOverlay.Visibility = Visibility.Collapsed;
+            AddVideoModalOverlay.BeginAnimation(OpacityProperty, null);
+            AddVideoModalOverlay.Opacity = 1.0;
+            AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            AddVideoModalCardScale.ScaleX = 1.0;
+            AddVideoModalCardScale.ScaleY = 1.0;
+        };
+        AddVideoModalOverlay.BeginAnimation(OpacityProperty, fadeOut);
+        AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+        AddVideoModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+    }
+
+    private void OnAddVideoCloseClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        CloseAddVideoModal(animate: true);
+    }
+
+    private void OnAddVideoModalBackdropClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        CloseAddVideoModal(animate: true);
+    }
+
+    private void OnAddVideoModalCardClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        ChooseVideo(append: true);
+    }
+
+    private void OnAddVideoModalKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Space)
+        {
+            e.Handled = true;
+            ChooseVideo(append: true);
         }
     }
 
@@ -327,8 +550,9 @@ public partial class MainWindow : Window
         DoneButton.IsEnabled = !isEmpty;
         ZoomInButton.IsEnabled = !isEmpty;
         ZoomOutButton.IsEnabled = !isEmpty;
-        AddVideoButton.IsEnabled = true;
+        AddVideoButton.IsEnabled = !isEmpty && _clips.Count > 0;
         UpdateClipSelection();
+        UpdateHistoryPill(!isEmpty && _clips.Count > 0, animate: _isLoaded);
 
         HideTimestampBubbleImmediate();
     }
@@ -384,10 +608,15 @@ public partial class MainWindow : Window
     {
         for (int i = 1; i <= 8; i++)
         {
-            FilmstripThumbnails.Children.Add(new Image
+            var src = new BitmapImage(new Uri($"pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-{i:D2}.png"));
+            FilmstripThumbnails.Children.Add(new Border
             {
-                Source = new BitmapImage(new Uri($"pack://application:,,,/REViceEditor;component/Assets/Samples/thumb-{i:D2}.png")),
-                Stretch = Stretch.UniformToFill
+                Background = new ImageBrush(src)
+                {
+                    Stretch = Stretch.UniformToFill,
+                    AlignmentX = AlignmentX.Center,
+                    AlignmentY = AlignmentY.Center
+                }
             });
         }
     }
@@ -576,6 +805,7 @@ public partial class MainWindow : Window
     {
         _isVolumeDragging = true;
         _volumeDragStartX = e.GetPosition(AudioVolumeSliderHost).X;
+        _volumeDragPendingSnapshot = CaptureSnapshot();
     }
 
     private void OnVolumeSliderMouseMove(object sender, MouseEventArgs e)
@@ -605,6 +835,13 @@ public partial class MainWindow : Window
         if (!_isVolumeDragging) return;
         _isVolumeDragging = false;
 
+        if (_volumeDragPendingSnapshot is { } before)
+        {
+            _volumeDragPendingSnapshot = null;
+            if (!SnapshotsEqual(before, CaptureSnapshot()))
+                PushUndoSnapshot(before);
+        }
+
         if (Math.Abs(VolumeOvershootTranslate.X) > 0.1 || Math.Abs(VolumeStretchScale.ScaleX - 1.0) > 0.001)
         {
             var bounce = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.45 };
@@ -618,6 +855,7 @@ public partial class MainWindow : Window
     public void SetMuted(bool muted, bool animate)
     {
         if (_isMuted == muted) return;
+        RecordCurrentStateForUndo();
 
         // Capture settled volume BEFORE starting mute animation so intermediate values never overwrite it
         if (muted && AudioVolumeSlider.Value > 0.0)
@@ -628,6 +866,7 @@ public partial class MainWindow : Window
         _isMuted = muted;
         AudioMuteButton.IsChecked = muted;
         UpdateMuteAccessibilityAndIcon(muted, animate);
+        UpdatePreviewAudioVolume();
 
         double targetVol = muted ? 0.0 : (_savedVolumeBeforeMute > 0.0 ? _savedVolumeBeforeMute : 100.0);
 
@@ -684,7 +923,14 @@ public partial class MainWindow : Window
         {
             AudioVolumeText.Text = $"{Math.Round(clamped):0}%";
         }
-        if (_isAnimatingMute) return;
+        UpdatePreviewAudioVolume();
+        if (_isAnimatingMute || _restoringHistory) return;
+
+        if (_isLoaded && !_isVolumeDragging && Math.Abs(e.NewValue - e.OldValue) > 0.001)
+        {
+            var before = CaptureSnapshot() with { AudioVolume = Math.Clamp(e.OldValue, 0.0, 100.0) };
+            PushUndoSnapshot(before);
+        }
 
         if (clamped <= 0.001 && !_isMuted)
         {
@@ -708,8 +954,14 @@ public partial class MainWindow : Window
     {
         if (sender is not RadioButton rb || rb.Tag is not string tagStr || !int.TryParse(tagStr, out int index))
             return;
+        if (_isLoaded && !_restoringHistory && _selectedAudioChannelIndex != index)
+            RecordCurrentStateForUndo();
         _selectedAudioChannelIndex = index;
-        if (_isLoaded) UpdateAudioChannelIndicator(animate: true);
+        if (_isLoaded)
+        {
+            UpdateAudioChannelIndicator(animate: !_restoringHistory);
+            if (!_restoringHistory) ApplyPreviewAudioChannelMode();
+        }
     }
 
     public void UpdateAudioChannelIndicator(bool animate) =>
@@ -828,7 +1080,9 @@ public partial class MainWindow : Window
 
     private void OnAdjustValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_suppressSliderCallback || string.IsNullOrEmpty(SelectedAdjust)) return;
+        if (_suppressSliderCallback || _restoringHistory || string.IsNullOrEmpty(SelectedAdjust)) return;
+        if (Math.Abs(e.NewValue - e.OldValue) > 0.001)
+            RecordCurrentStateForUndo();
         AdjustValues[SelectedAdjust] = e.NewValue;
     }
 
@@ -877,6 +1131,8 @@ public partial class MainWindow : Window
     private void OnFilterChecked(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton rb || rb.Tag is not string name) return;
+        if (_isLoaded && !_restoringHistory && !string.Equals(SelectedFilter, name, StringComparison.Ordinal))
+            RecordCurrentStateForUndo();
         SelectedFilter = name;
         SelectedFilterLabel.Text = name;
 
@@ -897,8 +1153,10 @@ public partial class MainWindow : Window
 
     private void OnFilterIntensityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_suppressSliderCallback || string.Equals(SelectedFilter, "ORIGINAL", StringComparison.Ordinal))
+        if (_suppressSliderCallback || _restoringHistory || string.Equals(SelectedFilter, "ORIGINAL", StringComparison.Ordinal))
             return;
+        if (Math.Abs(e.NewValue - e.OldValue) > 0.001)
+            RecordCurrentStateForUndo();
         FilterIntensities[SelectedFilter] = e.NewValue;
     }
 
@@ -949,9 +1207,11 @@ public partial class MainWindow : Window
     private void OnCropPresetChecked(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton rb || rb.Tag is not string name) return;
+        if (_isLoaded && !_restoringHistory && !string.Equals(SelectedCropPreset, name, StringComparison.Ordinal))
+            RecordCurrentStateForUndo();
         SelectedCropPreset = name;
         _selectedCropButton = rb;
-        if (_isLoaded) UpdateCropOverlay(animate: true);
+        if (_isLoaded) UpdateCropOverlay(animate: !_restoringHistory);
     }
 
     private void OnCropScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateCropOverlay(animate: false);
@@ -1075,6 +1335,7 @@ public partial class MainWindow : Window
     {
         if (!_suppressPlayheadClamp && !_updatingPlayheadFromPlayback)
             SeekDisplayTime(e.NewValue);
+        UpdatePlayheadOverlayLine();
         if (_isDraggingPlayhead || PlayheadTimestampBubble.Visibility == Visibility.Visible)
             UpdateTimestampBubblePositionAndText();
     }
@@ -1132,6 +1393,51 @@ public partial class MainWindow : Window
         return $"{(int)ts.TotalMinutes:D2}:{ts.Seconds:D2}.{ts.Milliseconds / 100}";
     }
 
+    private void UpdatePlayheadOverlayLine()
+    {
+        if (PlayheadOverlayLine == null || PlayheadOverlayCanvas == null || PlayheadSlider == null) return;
+        double width = TimelineHost.ActualWidth;
+        if (width <= 0) return;
+
+        double centerX;
+        if (_playheadThumb != null && _playheadThumb.IsLoaded && _playheadThumb.ActualWidth > 0)
+        {
+            centerX = _playheadThumb.TranslatePoint(new Point(_playheadThumb.ActualWidth / 2.0, 0), PlayheadOverlayCanvas).X;
+        }
+        else
+        {
+            double range = Math.Max(0.0001, PlayheadSlider.Maximum - PlayheadSlider.Minimum);
+            double ratio = Math.Clamp((PlayheadSlider.Value - PlayheadSlider.Minimum) / range, 0.0, 1.0);
+            double trackLeft = PlayheadSlider.Margin.Left + PlayheadThumbHalf;
+            double trackRight = width - PlayheadSlider.Margin.Right - PlayheadThumbHalf;
+            centerX = trackLeft + ratio * Math.Max(0, trackRight - trackLeft);
+        }
+
+        double left = centerX - (PlayheadOverlayLine.Width / 2.0);
+        if (double.IsFinite(left) && Canvas.GetLeft(PlayheadOverlayLine) != left)
+            Canvas.SetLeft(PlayheadOverlayLine, left);
+    }
+
+    private void UpdateStatusTextBounds()
+    {
+        if (PreviewStatusText == null || OpenVideoButton == null || ThemeToggleButton == null || TopRightButtons == null)
+            return;
+
+        double openWidth = OpenVideoButton.ActualWidth > 0 ? OpenVideoButton.ActualWidth : OpenVideoButton.DesiredSize.Width;
+        if (openWidth <= 0) openWidth = 104.0;
+        double pillWidth = HistoryPill.ActualWidth > 0 ? HistoryPill.ActualWidth : HistoryPillSlotWidth;
+        double gearWidth = ThemeToggleButton.ActualWidth > 0 ? ThemeToggleButton.ActualWidth : 34.0;
+
+        double leftEdge = _historyPillVisible
+            ? openWidth + HistoryPillGap + pillWidth + HistoryPillGap + gearWidth
+            : openWidth + HistoryPillGap + gearWidth;
+        double rightEdge = TopRightButtons.ActualWidth > 0 ? TopRightButtons.ActualWidth : TopRightButtons.DesiredSize.Width;
+        if (rightEdge <= 0) rightEdge = 170.0;
+
+        double symmetricPad = Math.Max(leftEdge, rightEdge) + 16.0;
+        PreviewStatusText.Margin = new Thickness(symmetricPad, 0, symmetricPad, 0);
+    }
+
     private void PositionTimestampBubble()
     {
         double width = TimelineHost.ActualWidth;
@@ -1163,6 +1469,7 @@ public partial class MainWindow : Window
     {
         _trimDragHandle = (Thumb)sender;
         _trimDragX = Mouse.GetPosition(TimelineHost).X;
+        _trimDragPendingSnapshot = CaptureSnapshot();
         if (_selectedClip is { } clip)
             _trimDragTime = sender == TrimStartHandle ? clip.TrimStart : clip.TrimEnd;
         TrimTimestampBubble.Visibility = Visibility.Visible;
@@ -1173,6 +1480,12 @@ public partial class MainWindow : Window
     {
         _trimDragHandle = null;
         TrimTimestampBubble.Visibility = Visibility.Collapsed;
+        if (_trimDragPendingSnapshot is { } before)
+        {
+            _trimDragPendingSnapshot = null;
+            if (!e.Canceled && !SnapshotsEqual(before, CaptureSnapshot()))
+                PushUndoSnapshot(before);
+        }
     }
 
     private void UpdateTrimTimestamp()
@@ -1184,7 +1497,9 @@ public partial class MainWindow : Window
         TrimTimestampText.Text = FormatTimelineTime(seconds);
         TrimTimestampBubble.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double labelWidth = TrimTimestampBubble.DesiredSize.Width;
-        double center = Canvas.GetLeft(handle) + HandleWidth / 2;
+        double center = start
+            ? Canvas.GetLeft(handle) + HandleWidth / 2
+            : Canvas.GetLeft(handle) + ClipCornerRadius + HandleWidth / 2;
         double viewportLeft = TimelineScrollViewer.HorizontalOffset;
         double viewportRight = Math.Min(GetTimelineWidth(), viewportLeft + TimelineScrollViewer.ViewportWidth);
         Canvas.SetLeft(TrimTimestampBubble, Math.Clamp(center - labelWidth / 2,
@@ -1260,7 +1575,7 @@ public partial class MainWindow : Window
 
         UpdateFilmstripClip();
         Canvas.SetLeft(TrimStartHandle, startX);
-        Canvas.SetLeft(TrimEndHandle, endX);
+        Canvas.SetLeft(TrimEndHandle, endX - ClipCornerRadius);
 
         // Extend outside-range dim masks to the midpoint behind each handle so no bright pixels peek around rounded outer corners
         double leftMaskEnd = startX + (HandleWidth / 2.0);
@@ -1281,6 +1596,7 @@ public partial class MainWindow : Window
 
         UpdateTrimColors(_trimStartRatio > EndpointEpsilon || _trimEndRatio < (1.0 - EndpointEpsilon));
         ClampPlayheadToTrimBounds();
+        UpdatePlayheadOverlayLine();
         UpdateTrimTimestamp();
     }
 
@@ -1300,6 +1616,14 @@ public partial class MainWindow : Window
     // -------------------------------------------------------------------
     private void OnDoneClick(object sender, RoutedEventArgs e) => OpenSaveModal();
 
+    public void RefreshDefaultExportName()
+    {
+        if (_userEditedSaveFileName) return;
+        _saveBaseFileName = _clips.Count > 0
+            ? $"{System.IO.Path.GetFileNameWithoutExtension(_clips[0].OriginalSource.LocalPath)}_Edited"
+            : "Sample Video";
+    }
+
     public void OpenSaveModal()
     {
         if (_candidate != null)
@@ -1313,6 +1637,7 @@ public partial class MainWindow : Window
         SaveModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         SaveModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
 
+        RefreshDefaultExportName();
         UpdateSaveFilenameDisplay();
         SaveCustomOptionsPanel.Visibility = _selectedSaveQualityIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
         SaveVideoModalOverlay.Opacity = 0.0;
@@ -1460,6 +1785,7 @@ public partial class MainWindow : Window
         {
             _saveBaseFileName = System.IO.Path.GetFileNameWithoutExtension(trimmed);
             if (string.IsNullOrWhiteSpace(_saveBaseFileName)) _saveBaseFileName = trimmed;
+            _userEditedSaveFileName = true;
         }
         SaveFilenameTextBox.Visibility = Visibility.Collapsed;
         UpdateSaveFilenameDisplay();

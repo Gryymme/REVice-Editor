@@ -14,12 +14,13 @@ internal sealed class CompatiblePreview : IDisposable
     public static bool IsAvailable => File.Exists(FfmpegPath);
     public Uri PlaybackUri => new(_path);
 
-    public static async Task<CompatiblePreview> PrepareAsync(string originalSourcePath, CancellationToken token)
+    public static async Task<CompatiblePreview> PrepareAsync(string originalSourcePath, CancellationToken token, int audioChannels = 2, bool matroskaOnly = true)
     {
         token.ThrowIfCancellationRequested();
         string directory = Path.Combine(AppContext.BaseDirectory, "preview-cache");
         Directory.CreateDirectory(directory);
-        string path = Path.Combine(directory, $"{Guid.NewGuid():N}.mkv");
+        string ext = matroskaOnly ? ".mkv" : Path.GetExtension(originalSourcePath).ToLowerInvariant() is ".mov" ? ".mov" : ".mp4";
+        string path = Path.Combine(directory, $"{Guid.NewGuid():N}{ext}");
 
         var startInfo = new ProcessStartInfo(FfmpegPath)
         {
@@ -27,13 +28,11 @@ internal sealed class CompatiblePreview : IDisposable
             CreateNoWindow = true,
             RedirectStandardError = true
         };
-        string[] arguments =
-        [
-            "-nostdin", "-v", "error", "-n",
-            "-protocol_whitelist", "file", "-f", "matroska", "-i", originalSourcePath,
-            "-map", "0:V:0", "-map", "0:a:0",
-            "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "192k", path
-        ];
+        int channels = Math.Clamp(audioChannels, 1, 2);
+        string bitrate = channels == 1 ? "128k" : "192k";
+        var arguments = new List<string> { "-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file" };
+        if (matroskaOnly) arguments.AddRange(["-f", "matroska"]);
+        arguments.AddRange(["-i", originalSourcePath, "-map", "0:V:0", "-map", "0:a:0", "-c:v", "copy", "-c:a", "aac", "-ac", $"{channels}", "-b:a", bitrate, path]);
         foreach (string argument in arguments)
             startInfo.ArgumentList.Add(argument);
 

@@ -1,0 +1,406 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
+
+namespace REViceEditor;
+
+public partial class MainWindow
+{
+    private const int HistoryLimit = 100;
+    private const double HistoryPillGap = 10.0;
+    private const double HistoryPillSlotWidth = 75.0; // 2*34 + 1 divider + 2 margin + 4 padding
+
+    private sealed record ClipState(TimelineClip Clip, double TrimStart, double TrimEnd);
+
+    private sealed record EditorSnapshot(
+        ClipState[] Clips,
+        int SelectedIndex,
+        double AudioVolume,
+        bool IsAudioMuted,
+        double SavedVolumeBeforeMute,
+        int AudioChannelIndex,
+        string SelectedAdjust,
+        Dictionary<string, double> AdjustValues,
+        string SelectedFilter,
+        Dictionary<string, double> FilterIntensities,
+        string SelectedCropPreset);
+
+    private readonly Stack<EditorSnapshot> _undoStack = new();
+    private readonly Stack<EditorSnapshot> _redoStack = new();
+    private bool _restoringHistory;
+    private bool _historyPillVisible;
+    private EditorSnapshot? _trimDragPendingSnapshot;
+    private EditorSnapshot? _volumeDragPendingSnapshot;
+
+    public bool CanUndo => _undoStack.Count > 0;
+    public bool CanRedo => _redoStack.Count > 0;
+    public bool IsHistoryPillShown => _historyPillVisible;
+
+    private EditorSnapshot CaptureSnapshot()
+    {
+        var clips = _clips.Select(c => new ClipState(c, c.TrimStart, c.TrimEnd)).ToArray();
+        int selectedIndex = _selectedClip == null ? -1 : _clips.IndexOf(_selectedClip);
+        return new EditorSnapshot(
+            clips,
+            selectedIndex,
+            Math.Clamp(AudioVolume, 0.0, 100.0),
+            _isMuted,
+            _savedVolumeBeforeMute,
+            _selectedAudioChannelIndex,
+            SelectedAdjust,
+            new Dictionary<string, double>(AdjustValues, StringComparer.Ordinal),
+            SelectedFilter,
+            new Dictionary<string, double>(FilterIntensities, StringComparer.Ordinal),
+            SelectedCropPreset);
+    }
+
+    private static bool SnapshotsEqual(EditorSnapshot a, EditorSnapshot b)
+    {
+        if (a.Clips.Length != b.Clips.Length ||
+            a.SelectedIndex != b.SelectedIndex && a.Clips.Length == 0 ||
+            Math.Abs(a.AudioVolume - b.AudioVolume) > 0.001 ||
+            a.IsAudioMuted != b.IsAudioMuted ||
+            a.AudioChannelIndex != b.AudioChannelIndex ||
+            a.SelectedFilter != b.SelectedFilter ||
+            a.SelectedCropPreset != b.SelectedCropPreset ||
+            a.AdjustValues.Count != b.AdjustValues.Count ||
+            a.FilterIntensities.Count != b.FilterIntensities.Count)
+            return false;
+
+        for (int i = 0; i < a.Clips.Length; i++)
+        {
+            if (!ReferenceEquals(a.Clips[i].Clip, b.Clips[i].Clip) ||
+                Math.Abs(a.Clips[i].TrimStart - b.Clips[i].TrimStart) > 0.0001 ||
+                Math.Abs(a.Clips[i].TrimEnd - b.Clips[i].TrimEnd) > 0.0001)
+                return false;
+        }
+
+        foreach (var (k, v) in a.AdjustValues)
+            if (!b.AdjustValues.TryGetValue(k, out var bv) || Math.Abs(v - bv) > 0.001)
+                return false;
+        foreach (var (k, v) in a.FilterIntensities)
+            if (!b.FilterIntensities.TryGetValue(k, out var bv) || Math.Abs(v - bv) > 0.001)
+                return false;
+
+        return true;
+    }
+
+    private void PushUndoSnapshot(EditorSnapshot before)
+    {
+        if (_restoringHistory) return;
+        _undoStack.Push(before);
+        if (_undoStack.Count > HistoryLimit)
+        {
+            var kept = _undoStack.Take(HistoryLimit).Reverse().ToArray();
+            _undoStack.Clear();
+            foreach (var s in kept) _undoStack.Push(s);
+        }
+        _redoStack.Clear();
+        DisposeUnreferencedClips();
+        UpdateHistoryButtons();
+    }
+
+    private void RecordCurrentStateForUndo()
+    {
+        if (_restoringHistory) return;
+        PushUndoSnapshot(CaptureSnapshot());
+    }
+
+    private void ResetHistory()
+    {
+        _undoStack.Clear();
+        _redoStack.Clear();
+        _trimDragPendingSnapshot = null;
+        _volumeDragPendingSnapshot = null;
+        DisposeUnreferencedClips();
+        UpdateHistoryButtons();
+    }
+
+    private void DisposeUnreferencedClips()
+    {
+        var live = new HashSet<TimelineClip>(_clips);
+        if (_candidate != null) live.Add(_candidate);
+        if (_playbackItem != null) live.Add(_playbackItem);
+        foreach (var s in _undoStack)
+            foreach (var c in s.Clips) live.Add(c.Clip);
+        foreach (var s in _redoStack)
+            foreach (var c in s.Clips) live.Add(c.Clip);
+
+        // Dispose any clip cached in _thumbnailCache that is no longer referenced anywhere.
+        var toDispose = _thumbnailCache.Where(c => !live.Contains(c)).ToArray();
+        foreach (var clip in toDispose)
+            DisposeTimelineClip(clip);
+    }
+
+    private void UpdateHistoryButtons()
+    {
+        if (UndoButton != null) UndoButton.IsEnabled = _undoStack.Count > 0;
+        if (RedoButton != null) RedoButton.IsEnabled = _redoStack.Count > 0;
+    }
+
+    private void OnUndoClick(object sender, RoutedEventArgs e) => Undo();
+    private void OnRedoClick(object sender, RoutedEventArgs e) => Redo();
+
+    public bool Undo()
+    {
+        if (_undoStack.Count == 0) return false;
+        var current = CaptureSnapshot();
+        var target = _undoStack.Pop();
+        _redoStack.Push(current);
+        ApplySnapshot(target);
+        UpdateHistoryButtons();
+        return true;
+    }
+
+    public bool Redo()
+    {
+        if (_redoStack.Count == 0) return false;
+        var current = CaptureSnapshot();
+        var target = _redoStack.Pop();
+        _undoStack.Push(current);
+        ApplySnapshot(target);
+        UpdateHistoryButtons();
+        return true;
+    }
+
+    private void ApplySnapshot(EditorSnapshot snapshot)
+    {
+        _restoringHistory = true;
+        try
+        {
+            CancelCandidate();
+            CancelStripScrub();
+            CancelAudioChannelPreview();
+            SetPreviewPlaying(false);
+            _trimDragHandle?.CancelDrag();
+            _playheadThumb?.CancelDrag();
+
+            bool hadPlaybackItem = _playbackItem != null && snapshot.Clips.Any(c => ReferenceEquals(c.Clip, _playbackItem));
+            if (!hadPlaybackItem) ReleaseCurrentPlayer();
+
+            bool hadClips = _clips.Count > 0;
+            var prevVisuals = hadClips ? CaptureClipVisuals() : [];
+            bool sameOrder = hadClips && _clips.Count == snapshot.Clips.Length &&
+                _clips.Zip(snapshot.Clips).All(pair => ReferenceEquals(pair.First, pair.Second.Clip));
+
+            _clips.Clear();
+            foreach (var state in snapshot.Clips)
+            {
+                state.Clip.TrimStart = state.TrimStart;
+                state.Clip.TrimEnd = state.TrimEnd;
+                _clips.Add(state.Clip);
+            }
+
+            _selectedClip = _clips.Count == 0
+                ? null
+                : _clips[Math.Clamp(snapshot.SelectedIndex >= 0 ? snapshot.SelectedIndex : 0, 0, _clips.Count - 1)];
+
+            // Restore audio state without animation or redundant preview regeneration.
+            _savedVolumeBeforeMute = snapshot.SavedVolumeBeforeMute > 0 ? snapshot.SavedVolumeBeforeMute : 100.0;
+            _isMuted = snapshot.IsAudioMuted;
+            AudioMuteButton.IsChecked = _isMuted;
+            UpdateMuteAccessibilityAndIcon(_isMuted, animate: false);
+
+            _isAnimatingMute = true;
+            AudioVolumeSlider.BeginAnimation(RangeBase.ValueProperty, null);
+            AudioVolumeSlider.Value = snapshot.AudioVolume;
+            AudioVolumeText.Text = $"{Math.Round(snapshot.AudioVolume):0}%";
+            _isAnimatingMute = false;
+
+            _selectedAudioChannelIndex = Math.Clamp(snapshot.AudioChannelIndex, 0, 2);
+            switch (_selectedAudioChannelIndex)
+            {
+                case 1: AudioStereoTab.IsChecked = true; break;
+                case 2: AudioMonoTab.IsChecked = true; break;
+                default: AudioDefaultTab.IsChecked = true; break;
+            }
+            UpdateAudioChannelIndicator(animate: false);
+
+            // Restore Adjust values and selection.
+            _suppressSliderCallback = true;
+            AdjustValues.Clear();
+            foreach (var (k, v) in snapshot.AdjustValues) AdjustValues[k] = v;
+            SelectedAdjust = snapshot.SelectedAdjust;
+            foreach (var child in AdjustButtonsRow.Children.OfType<RadioButton>())
+                child.IsChecked = string.Equals(child.Tag as string, SelectedAdjust, StringComparison.Ordinal);
+            if (string.IsNullOrEmpty(SelectedAdjust))
+            {
+                SelectedAdjustLabel.BeginAnimation(OpacityProperty, null);
+                AdjustRulerSlider.BeginAnimation(OpacityProperty, null);
+                SelectedAdjustLabel.Opacity = 0;
+                AdjustRulerSlider.Opacity = 0;
+                AdjustRulerSlider.IsHitTestVisible = false;
+            }
+            else
+            {
+                SelectedAdjustLabel.Text = SelectedAdjust;
+                bool isUnsigned = UnsignedAdjustNames.Contains(SelectedAdjust);
+                AdjustRulerSlider.Minimum = isUnsigned ? 0.0 : -100.0;
+                AdjustRulerSlider.Maximum = 100.0;
+                AdjustRulerSlider.Value = Math.Clamp(AdjustValues.GetValueOrDefault(SelectedAdjust, 0.0), AdjustRulerSlider.Minimum, AdjustRulerSlider.Maximum);
+                SelectedAdjustLabel.Opacity = 1;
+                AdjustRulerSlider.Opacity = 1;
+                AdjustRulerSlider.IsHitTestVisible = true;
+            }
+
+            // Restore Filters.
+            FilterIntensities.Clear();
+            foreach (var (k, v) in snapshot.FilterIntensities) FilterIntensities[k] = v;
+            SelectedFilter = snapshot.SelectedFilter;
+            SelectedFilterLabel.Text = SelectedFilter;
+            foreach (var child in FilterThumbnailsRow.Children.OfType<RadioButton>())
+                child.IsChecked = string.Equals(child.Tag as string, SelectedFilter, StringComparison.Ordinal);
+            bool isOriginal = string.Equals(SelectedFilter, "ORIGINAL", StringComparison.Ordinal);
+            FilterIntensitySlider.BeginAnimation(OpacityProperty, null);
+            FilterIntensitySlider.IsHitTestVisible = !isOriginal;
+            FilterIntensitySlider.Opacity = isOriginal ? 0 : 1;
+            if (!isOriginal)
+                FilterIntensitySlider.Value = FilterIntensities.GetValueOrDefault(SelectedFilter, 100.0);
+
+            // Restore Crop preset.
+            SelectedCropPreset = snapshot.SelectedCropPreset;
+            foreach (var child in CropPresetsRow.Children.OfType<RadioButton>())
+            {
+                bool match = string.Equals(child.Tag as string, SelectedCropPreset, StringComparison.Ordinal);
+                child.IsChecked = match;
+                if (match) _selectedCropButton = child;
+            }
+            _suppressSliderCallback = false;
+            UpdateCropOverlay(animate: false);
+
+            if (_clips.Count == 0)
+            {
+                RebuildTimeline();
+                _editedPlayhead = 0;
+                SetTrimRange(0, 1);
+                SetTimelineZoom(MinZoom);
+                ApplyStaticPreviewState(isEmpty: true);
+                SetPreviewStatus("");
+            }
+            else if (sameOrder)
+            {
+                RecalculateClipStarts();
+                ApplyStaticPreviewState(isEmpty: false);
+                _editedPlayhead = Math.Clamp(_editedPlayhead, 0, TimelineDuration);
+                UpdateTimelineScale();
+                UpdateFilmstripClip();
+                UpdateClipSelection();
+                SeekPreview(_editedPlayhead);
+                AnimateTimelineTransition(prevVisuals);
+                UpdatePreviewAudioVolume();
+                ApplyPreviewAudioChannelMode();
+                SetPreviewStatus("");
+            }
+            else
+            {
+                RebuildTimeline();
+                ApplyStaticPreviewState(isEmpty: false);
+                _editedPlayhead = Math.Clamp(_editedPlayhead, 0, TimelineDuration);
+                UpdateTimelineScale();
+                UpdateFilmstripClip();
+                UpdateTrimVisuals();
+                SeekPreview(_editedPlayhead);
+                UpdatePreviewAudioVolume();
+                ApplyPreviewAudioChannelMode();
+                SetPreviewStatus("");
+            }
+        }
+        finally
+        {
+            _suppressSliderCallback = false;
+            _restoringHistory = false;
+        }
+    }
+
+    private void OnCancelProjectClick(object sender, RoutedEventArgs e) => ClearTimeline();
+
+    public void ClearTimeline()
+    {
+        if (_clips.Count == 0) return;
+        CancelCandidate();
+        CancelStripScrub();
+        CancelAudioChannelPreview();
+        SetPreviewPlaying(false);
+        PushUndoSnapshot(CaptureSnapshot());
+        ReleaseCurrentPlayer();
+        _clips.Clear();
+        _selectedClip = null;
+        _editedPlayhead = 0;
+        _userEditedSaveFileName = false;
+        RebuildTimeline();
+        SetTrimRange(0, 1);
+        SetTimelineZoom(MinZoom);
+        ApplyStaticPreviewState(isEmpty: true);
+        SetPreviewStatus("");
+    }
+
+    private void OnOpenVideoButtonSizeChanged(object sender, SizeChangedEventArgs e) => UpdateHistoryPillLayout(animate: false);
+
+    private void UpdateHistoryPillLayout(bool animate)
+    {
+        if (HistoryPill == null || ThemeToggleButton == null || OpenVideoButton == null) return;
+        double openWidth = OpenVideoButton.ActualWidth > 0 ? OpenVideoButton.ActualWidth : OpenVideoButton.DesiredSize.Width;
+        if (openWidth <= 0) openWidth = 104.0;
+
+        double pillX = openWidth + HistoryPillGap;
+        double pillWidth = HistoryPill.ActualWidth > 0 ? HistoryPill.ActualWidth : HistoryPillSlotWidth;
+        double gearHiddenX = pillX;
+        double gearShownX = pillX + pillWidth + HistoryPillGap;
+
+        HistoryPillTransform.X = pillX;
+        double targetGearX = _historyPillVisible ? gearShownX : gearHiddenX;
+        UpdateStatusTextBounds();
+
+        if (!animate)
+        {
+            ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            HistoryPill.BeginAnimation(OpacityProperty, null);
+            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, null);
+            ThemeGearTransform.X = targetGearX;
+            HistoryPill.Opacity = _historyPillVisible ? 1.0 : 0.0;
+            HistoryPillBlur.Radius = _historyPillVisible ? 0.0 : 8.0;
+            HistoryPill.IsHitTestVisible = _historyPillVisible;
+            HistoryPill.Visibility = _historyPillVisible ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(220);
+        ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(targetGearX, dur) { EasingFunction = ease });
+
+        if (_historyPillVisible)
+        {
+            HistoryPill.Visibility = Visibility.Visible;
+            HistoryPill.IsHitTestVisible = true;
+            HistoryPill.BeginAnimation(OpacityProperty, new DoubleAnimation(HistoryPill.Opacity, 1.0, dur) { EasingFunction = ease });
+            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(HistoryPillBlur.Radius, 0.0, dur) { EasingFunction = ease });
+        }
+        else
+        {
+            HistoryPill.IsHitTestVisible = false;
+            var fade = new DoubleAnimation(HistoryPill.Opacity, 0.0, dur) { EasingFunction = ease };
+            fade.Completed += (_, _) =>
+            {
+                if (!_historyPillVisible)
+                    HistoryPill.Visibility = Visibility.Collapsed;
+            };
+            HistoryPill.BeginAnimation(OpacityProperty, fade);
+            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(HistoryPillBlur.Radius, 8.0, dur) { EasingFunction = ease });
+        }
+    }
+
+    private void UpdateHistoryPill(bool hasClips, bool animate)
+    {
+        if (_historyPillVisible == hasClips && animate)
+        {
+            UpdateHistoryButtons();
+            return;
+        }
+        _historyPillVisible = hasClips;
+        UpdateHistoryButtons();
+        UpdateHistoryPillLayout(animate);
+    }
+}

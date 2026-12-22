@@ -30,8 +30,14 @@ public partial class MainWindow
             int count = Math.Clamp((int)Math.Round(target * clip.Duration / sourceDuration), 1, target);
             clip.Slots = Enumerable.Range(0, count).Select(i => (int)((i + .5) * VideoThumbnailReader.SlotCount / count)).ToArray();
             var images = new UniformGrid { Rows = 1, Columns = count };
-            clip.Images = clip.Slots.Select(slot => new Image { Source = clip.Frames[slot], Stretch = Stretch.UniformToFill }).ToArray();
-            foreach (var image in clip.Images) images.Children.Add(image);
+            clip.TileBrushes = clip.Slots.Select(slot => new ImageBrush(clip.Frames[slot])
+            {
+                Stretch = Stretch.UniformToFill,
+                AlignmentX = AlignmentX.Center,
+                AlignmentY = AlignmentY.Center
+            }).ToArray();
+            clip.TileViews = clip.TileBrushes.Select(brush => new Border { Background = brush }).ToArray();
+            foreach (var view in clip.TileViews) images.Children.Add(view);
             var strip = new Grid();
             var canvas = new Canvas { ClipToBounds = true };
             images.Height = FilmstripWell.Height;
@@ -94,7 +100,7 @@ public partial class MainWindow
         clip.ThumbnailJob = null;
         clip.Attempted.Clear();
         Array.Clear(clip.Frames);
-        foreach (var image in clip.Images) image.Source = null;
+        foreach (var brush in clip.TileBrushes) brush.ImageSource = null;
     }
 
     private async Task LoadClipThumbnailsAsync(TimelineClip clip, int[] slots, CancellationTokenSource job)
@@ -114,7 +120,8 @@ public partial class MainWindow
                         if (token.IsCancellationRequested) return;
                         clip.Frames[slot] = image;
                         int index = Array.IndexOf(clip.Slots, slot);
-                        if (index >= 0) clip.Images[index].Source = image;
+                        if (index >= 0 && index < clip.TileBrushes.Length)
+                            clip.TileBrushes[index].ImageSource = image;
                     }, DispatcherPriority.Background, token);
                 }, token), token);
             }
@@ -144,5 +151,7 @@ public partial class MainWindow
     {
         ClearThumbnails(clip);
         clip.Compatibility?.Dispose();
+        clip.StereoPreview?.Dispose();
+        clip.MonoPreview?.Dispose();
     }
 }

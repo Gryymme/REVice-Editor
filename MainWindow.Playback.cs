@@ -26,12 +26,13 @@ public partial class MainWindow
     private bool _appendCandidate;
     private double _requestedPosition;
     private CancellationTokenSource? _compatiblePreviewJob;
+    private CancellationTokenSource? _audioChannelPreviewJob;
     private bool _isPlaying;
     private bool _resumeAfterScrub;
     private bool _updatingPlayheadFromPlayback;
 
     private void OnOpenVideoClick(object sender, RoutedEventArgs e) => ChooseVideo(false);
-    private void OnAddVideoClick(object sender, RoutedEventArgs e) => ChooseVideo(true);
+    private void OnAddVideoClick(object sender, RoutedEventArgs e) => OpenAddVideoModal();
 
     private void ChooseVideo(bool append)
     {
@@ -46,7 +47,10 @@ public partial class MainWindow
         };
 
         if (picker.ShowDialog(this) == true)
+        {
+            if (append) CloseAddVideoModal(animate: false);
             RequestOpen(picker.FileName, append);
+        }
     }
 
     private void OpenPreviewClip(string path) => RequestOpen(path, false);
@@ -80,12 +84,151 @@ public partial class MainWindow
 
     private PreviewPlayback CreatePlayer(TimelineClip item)
     {
-        var clip = new PreviewPlayback(item.OriginalSource, item.Compatibility);
+        var copy = GetPreviewCopyForChannelMode(item);
+        var clip = new PreviewPlayback(item.OriginalSource, copy);
+        ApplyAudioSettingsToPlayer(clip);
         clip.Opened += OnPreviewClipOpened;
         clip.Failed += OnPreviewClipFailed;
         clip.Ended += OnPreviewClipEnded;
         PreviewMediaHost.Children.Add(clip.View);
         return clip;
+    }
+
+    private CompatiblePreview? GetPreviewCopyForChannelMode(TimelineClip item) => AudioChannelMode switch
+    {
+        "Mono" => item.MonoPreview ?? item.Compatibility,
+        "Stereo" => item.StereoPreview ?? item.Compatibility,
+        _ => item.Compatibility
+    };
+
+    private void ApplyAudioSettingsToPlayer(PreviewPlayback? clip)
+    {
+        if (clip == null) return;
+        clip.Volume = Math.Clamp(AudioVolume / 100.0, 0.0, 1.0);
+        clip.IsMuted = IsAudioMuted;
+    }
+
+    private void UpdatePreviewAudioVolume()
+    {
+        ApplyAudioSettingsToPlayer(_activeClip);
+        ApplyAudioSettingsToPlayer(_loadingClip);
+    }
+
+    private void CancelAudioChannelPreview()
+    {
+        var job = _audioChannelPreviewJob;
+        _audioChannelPreviewJob = null;
+        job?.Cancel();
+    }
+
+    private void ApplyPreviewAudioChannelMode()
+    {
+        CancelAudioChannelPreview();
+        if (_playbackItem is not { } item) return;
+
+        string mode = AudioChannelMode;
+        if (mode == "Same as source")
+        {
+            SwitchPlayerToCopy(item, item.Compatibility);
+            return;
+        }
+
+        if (mode == "Stereo")
+        {
+            if (item.StereoPreview is { } stereo)
+            {
+                SwitchPlayerToCopy(item, stereo);
+                return;
+            }
+            if (item.Compatibility is { } compat)
+            {
+                // MKV compatibility fallback is already encoded as stereo AAC from the original source.
+                SwitchPlayerToCopy(item, compat);
+                return;
+            }
+            StartChannelPreviewPreparation(item, channels: 2);
+            return;
+        }
+
+        if (mode == "Mono")
+        {
+            if (item.MonoPreview is { } mono)
+            {
+                SwitchPlayerToCopy(item, mono);
+                return;
+            }
+            StartChannelPreviewPreparation(item, channels: 1);
+        }
+    }
+
+    private void SwitchPlayerToCopy(TimelineClip item, CompatiblePreview? copy)
+    {
+        if (_activeClip != null && ReferenceEquals(_activeClip.ActivePreviewCopy, copy)) return;
+        if (_loadingClip != null && ReferenceEquals(_loadingClip.ActivePreviewCopy, copy)) return;
+
+        bool wasPlaying = _isPlaying;
+        double position = _activeClip != null
+            ? _activeClip.Position.TotalSeconds
+            : Math.Clamp(_editedPlayhead - item.Start + item.TrimStart, item.TrimStart, item.TrimEnd);
+        _requestedPosition = Math.Clamp(position, item.TrimStart, item.TrimEnd);
+
+        ReleaseCurrentPlayer();
+        _playbackItem = item;
+        var player = new PreviewPlayback(item.OriginalSource, copy);
+        ApplyAudioSettingsToPlayer(player);
+        player.Opened += OnPreviewClipOpened;
+        player.Failed += OnPreviewClipFailed;
+        player.Ended += OnPreviewClipEnded;
+        PreviewMediaHost.Children.Add(player.View);
+        _loadingClip = player;
+        _isPlaying = wasPlaying;
+        player.Open();
+    }
+
+    private async void StartChannelPreviewPreparation(TimelineClip item, int channels)
+    {
+        if (!CompatiblePreview.IsAvailable)
+        {
+            SetPreviewStatus("FFmpeg helper is required to preview converted audio channels.");
+            return;
+        }
+
+        var job = new CancellationTokenSource();
+        _audioChannelPreviewJob = job;
+        bool isMkv = string.Equals(Path.GetExtension(item.OriginalSource.LocalPath), ".mkv", StringComparison.OrdinalIgnoreCase);
+        CompatiblePreview? prepared = null;
+        try
+        {
+            prepared = await Task.Run(() => CompatiblePreview.PrepareAsync(item.OriginalSource.LocalPath, job.Token, channels, isMkv), job.Token);
+            if (_audioChannelPreviewJob != job || !_clips.Contains(item))
+            {
+                prepared.Dispose();
+                prepared = null;
+                return;
+            }
+
+            if (channels == 1) item.MonoPreview = prepared;
+            else item.StereoPreview = prepared;
+            var installed = prepared;
+            prepared = null;
+
+            string expectedMode = channels == 1 ? "Mono" : "Stereo";
+            if (_playbackItem == item && AudioChannelMode == expectedMode)
+                SwitchPlayerToCopy(item, installed);
+        }
+        catch (OperationCanceledException) when (job.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+        {
+            if (_audioChannelPreviewJob == job)
+                SetPreviewStatus($"Couldn’t prepare {(channels == 1 ? "mono" : "stereo")} preview audio.");
+            Trace.TraceWarning("Channel preview failed: {0}", error.Message);
+        }
+        finally
+        {
+            prepared?.Dispose();
+            if (_audioChannelPreviewJob == job) _audioChannelPreviewJob = null;
+            job.Dispose();
+        }
     }
 
     private void OnPreviewClipOpened(PreviewPlayback clip)
@@ -107,8 +250,12 @@ public partial class MainWindow
         if (_appendCandidate)
         {
             ReleaseClip(ref _pendingClip);
+            var before = CaptureSnapshot();
+            // Add item to _clips BEFORE PushUndoSnapshot so DisposeUnreferencedClips keeps its preview proxy alive!
             _clips.Add(item);
+            PushUndoSnapshot(before);
             RebuildTimeline();
+            UpdateHistoryPill(_clips.Count > 0, animate: _isLoaded);
             SetPreviewStatus("");
             return;
         }
@@ -118,9 +265,11 @@ public partial class MainWindow
         _resumeAfterScrub = false;
         _playheadThumb?.CancelDrag();
         ReleaseCurrentPlayer();
-        foreach (var old in _clips) DisposeTimelineClip(old);
         _clips.Clear();
+        // Add item to _clips BEFORE ResetHistory so DisposeUnreferencedClips keeps its preview proxy alive while disposing old clips!
         _clips.Add(item);
+        ResetHistory();
+        _userEditedSaveFileName = false;
         _selectedClip = item;
         _editedPlayhead = 0;
         RebuildTimeline();
@@ -256,14 +405,18 @@ public partial class MainWindow
     {
         _playbackTimer.Stop();
         StopStripAnimation();
+        CancelAudioChannelPreview();
         CancelCandidate();
         ReleaseCurrentPlayer();
-        foreach (var item in _clips) DisposeTimelineClip(item);
+        _clips.Clear();
+        ResetHistory();
     }
 
     private void SetPreviewStatus(string text)
     {
         PreviewStatusText.Text = text;
+        PreviewStatusText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        UpdateStatusTextBounds();
         if (UIElementAutomationPeer.FromElement(PreviewStatusText) is { } peer)
             peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }

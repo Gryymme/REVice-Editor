@@ -80,6 +80,21 @@
         </Setter>
     </Style>
 
+    <Style x:Key="FocusVisual.Rounded">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Rectangle Margin="-2"
+                               RadiusX="10"
+                               RadiusY="10"
+                               Stroke="{DynamicResource Brush.FocusRing}"
+                               StrokeThickness="2"
+                               SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Top-Left: Text-Only "Open video" Pill -->
     <Style x:Key="Button.PillOpen" TargetType="Button">
         <Setter Property="FontFamily" Value="{StaticResource Font.Primary}" />
@@ -474,6 +489,7 @@
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Height" Value="34" />
+        <Setter Property="Padding" Value="10,0" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual.Segment}" />
         <Setter Property="Template">
@@ -482,7 +498,7 @@
                     <Border Background="Transparent"
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch"
-                            Padding="10,0">
+                            Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center"
                                           VerticalAlignment="Center" />
                     </Border>
@@ -549,33 +565,57 @@
         </Setter>
     </Style>
 
-    <!-- Draggable Trim Handles (Seamless rounded outer corners, flat inner edges meeting the 3px top/bottom border) -->
+    <!-- Draggable Trim Handles (Smooth outer r=8 corners + mirrored concentric r=5 inner concave arcs covering clip corner gaps) -->
     <Style x:Key="Thumb.TrimHandleLeft" TargetType="Thumb">
-        <Setter Property="Width" Value="14" />
+        <Setter Property="Width" Value="22" />
         <Setter Property="Cursor" Value="SizeWE" />
         <Setter Property="Focusable" Value="True" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual.TrimHandle}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
-                    <Border x:Name="HandleBody"
-                            Background="{DynamicResource Brush.TrimDefault}"
-                            CornerRadius="8,0,0,8"
-                            SnapsToDevicePixels="True">
+                    <Grid Background="Transparent" Width="22" SnapsToDevicePixels="False" UseLayoutRounding="False">
+                        <!-- Outer r=8 rounded left edge (x=0..14); top/bottom wings span x=14..22 to join the 3px horizontal border cleanly,
+                             with concentric r=5 concave arcs from (19,3) to (14,8) and (14,64) to (19,69) covering the r=8 thumbnail corners. -->
+                        <Path x:Name="HandleBody"
+                              Fill="{DynamicResource Brush.TrimDefault}"
+                              Stretch="None"
+                              SnapsToDevicePixels="False"
+                              UseLayoutRounding="False">
+                            <Path.Data>
+                                <PathGeometry>
+                                    <PathFigure StartPoint="8,0" IsClosed="True">
+                                        <LineSegment Point="22,0" />
+                                        <LineSegment Point="22,3" />
+                                        <LineSegment Point="19,3" />
+                                        <ArcSegment Point="14,8" Size="5,5" SweepDirection="Counterclockwise" />
+                                        <LineSegment Point="14,64" />
+                                        <ArcSegment Point="19,69" Size="5,5" SweepDirection="Counterclockwise" />
+                                        <LineSegment Point="22,69" />
+                                        <LineSegment Point="22,72" />
+                                        <LineSegment Point="8,72" />
+                                        <ArcSegment Point="0,64" Size="8,8" SweepDirection="Clockwise" />
+                                        <LineSegment Point="0,8" />
+                                        <ArcSegment Point="8,0" Size="8,8" SweepDirection="Clockwise" />
+                                    </PathFigure>
+                                </PathGeometry>
+                            </Path.Data>
+                        </Path>
                         <Border x:Name="Grip"
                                 Width="2.5"
                                 Height="18"
                                 CornerRadius="1.25"
                                 Background="{DynamicResource Brush.TrimHandleGripDefault}"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center" />
-                    </Border>
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                Margin="5.75,0,0,0" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimDefaultHover}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimDefaultHover}" />
                         </Trigger>
                         <Trigger Property="Tag" Value="Active">
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimActive}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimActive}" />
                             <Setter TargetName="Grip" Property="Background" Value="{DynamicResource Brush.TrimHandleGripActive}" />
                         </Trigger>
                         <MultiTrigger>
@@ -583,14 +623,14 @@
                                 <Condition Property="Tag" Value="Active" />
                                 <Condition Property="IsMouseOver" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimActiveHover}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimActiveHover}" />
                         </MultiTrigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="Tag" Value="Active" />
                                 <Condition Property="IsDragging" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimActiveHover}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimActiveHover}" />
                         </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -599,31 +639,53 @@
     </Style>
 
     <Style x:Key="Thumb.TrimHandleRight" TargetType="Thumb">
-        <Setter Property="Width" Value="14" />
+        <Setter Property="Width" Value="22" />
         <Setter Property="Cursor" Value="SizeWE" />
         <Setter Property="Focusable" Value="True" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual.TrimHandle}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
-                    <Border x:Name="HandleBody"
-                            Background="{DynamicResource Brush.TrimDefault}"
-                            CornerRadius="0,8,8,0"
-                            SnapsToDevicePixels="True">
+                    <Grid Background="Transparent" Width="22" SnapsToDevicePixels="False" UseLayoutRounding="False">
+                        <!-- Mirrored concave r=5 inner arcs from (3,3) to (8,8) and (8,64) to (3,69); wings span x=0..8; handle body spans x=8..22 -->
+                        <Path x:Name="HandleBody"
+                              Fill="{DynamicResource Brush.TrimDefault}"
+                              Stretch="None"
+                              SnapsToDevicePixels="False"
+                              UseLayoutRounding="False">
+                            <Path.Data>
+                                <PathGeometry>
+                                    <PathFigure StartPoint="0,0" IsClosed="True">
+                                        <LineSegment Point="14,0" />
+                                        <ArcSegment Point="22,8" Size="8,8" SweepDirection="Clockwise" />
+                                        <LineSegment Point="22,64" />
+                                        <ArcSegment Point="14,72" Size="8,8" SweepDirection="Clockwise" />
+                                        <LineSegment Point="0,72" />
+                                        <LineSegment Point="0,69" />
+                                        <LineSegment Point="3,69" />
+                                        <ArcSegment Point="8,64" Size="5,5" SweepDirection="Counterclockwise" />
+                                        <LineSegment Point="8,8" />
+                                        <ArcSegment Point="3,3" Size="5,5" SweepDirection="Counterclockwise" />
+                                        <LineSegment Point="0,3" />
+                                    </PathFigure>
+                                </PathGeometry>
+                            </Path.Data>
+                        </Path>
                         <Border x:Name="Grip"
                                 Width="2.5"
                                 Height="18"
                                 CornerRadius="1.25"
                                 Background="{DynamicResource Brush.TrimHandleGripDefault}"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center" />
-                    </Border>
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="0,0,5.75,0" />
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimDefaultHover}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimDefaultHover}" />
                         </Trigger>
                         <Trigger Property="Tag" Value="Active">
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimActive}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimActive}" />
                             <Setter TargetName="Grip" Property="Background" Value="{DynamicResource Brush.TrimHandleGripActive}" />
                         </Trigger>
                         <MultiTrigger>
@@ -631,14 +693,14 @@
                                 <Condition Property="Tag" Value="Active" />
                                 <Condition Property="IsMouseOver" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimActiveHover}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimActiveHover}" />
                         </MultiTrigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
                                 <Condition Property="Tag" Value="Active" />
                                 <Condition Property="IsDragging" Value="True" />
                             </MultiTrigger.Conditions>
-                            <Setter TargetName="HandleBody" Property="Background" Value="{DynamicResource Brush.TrimActiveHover}" />
+                            <Setter TargetName="HandleBody" Property="Fill" Value="{DynamicResource Brush.TrimActiveHover}" />
                         </MultiTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -654,11 +716,12 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
                     <Grid Background="Transparent" SnapsToDevicePixels="True">
-                        <!-- Vertical playhead line spanning the filmstrip height -->
+                        <!-- Vertical playhead line is rendered visually in PlayheadOverlayCanvas (above trim handles);
+                             keep this invisible so Thumb.Playhead stays under TrimHandlesCanvas without stealing handle clicks. -->
                         <Rectangle Width="2.5"
                                    RadiusX="1.25"
                                    RadiusY="1.25"
-                                   Fill="{DynamicResource Brush.PlayheadLine}"
+                                   Fill="Transparent"
                                    HorizontalAlignment="Center"
                                    Margin="0,12,0,1" />
                         <!-- Elevated top grab cap (sits in the 18px strip above trim handles) -->
@@ -1077,6 +1140,108 @@
                                    Value="{TemplateBinding HorizontalOffset}"
                                    Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
                     </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Compact Top-Right Close (X) Overlay Button for Modals -->
+    <Style x:Key="Button.ModalClose" TargetType="Button">
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual.Circle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="14"
+                            SnapsToDevicePixels="True">
+                        <TextBlock Text="&#xE711;"
+                                   FontFamily="{StaticResource Font.Icons}"
+                                   FontSize="11"
+                                   Foreground="{TemplateBinding Foreground}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource Brush.OpenPillHover}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource Brush.OpenPillPressed}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Icon Button inside Undo/Redo shared pill -->
+    <Style x:Key="Button.HistoryIcon" TargetType="Button">
+        <Setter Property="Width" Value="34" />
+        <Setter Property="Height" Value="32" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual.Pill}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="16"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource Brush.OpenPillHover}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource Brush.OpenPillPressed}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
+                            <Setter Property="Opacity" Value="0.4" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Rounded Yellow Export ProgressBar (both ends of track and moving fill stay rounded) -->
+    <Style x:Key="ProgressBar.ExportProgress" TargetType="ProgressBar">
+        <Setter Property="Height" Value="8" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TrimActive}" />
+        <Setter Property="Background" Value="{DynamicResource Brush.SliderTrackBg}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Grid x:Name="PART_Track" SnapsToDevicePixels="True">
+                        <Border CornerRadius="4"
+                                Background="{TemplateBinding Background}" />
+                        <Border x:Name="PART_Indicator"
+                                HorizontalAlignment="Left"
+                                CornerRadius="4"
+                                Background="{TemplateBinding Foreground}" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Value" Value="0">
+                            <Setter TargetName="PART_Indicator" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

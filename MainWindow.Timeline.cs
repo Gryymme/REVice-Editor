@@ -22,15 +22,22 @@ public partial class MainWindow
         public double End => Start + Retained;
         public double ShownStart { get; set; }
         public double ShownEnd { get; set; }
+        public double VisualBefore { get; set; }
+        public double VisualAfter { get; set; }
+        public double VisualTrimStart { get; set; }
+        public double VisualTrimEnd { get; set; }
         public double StripLeft { get; set; }
         public double StripWidth { get; set; }
         public double StripRight => StripLeft + StripWidth;
         public CompatiblePreview? Compatibility { get; set; }
+        public CompatiblePreview? StereoPreview { get; set; }
+        public CompatiblePreview? MonoPreview { get; set; }
         public BitmapSource?[] Frames { get; } = new BitmapSource?[VideoThumbnailReader.SlotCount];
         public HashSet<int> Attempted { get; } = [];
         public CancellationTokenSource? ThumbnailJob { get; set; }
         public int[] Slots { get; set; } = [];
-        public Image[] Images { get; set; } = [];
+        public ImageBrush[] TileBrushes { get; set; } = [];
+        public Border[] TileViews { get; set; } = [];
         public UniformGrid? Filmstrip { get; set; }
         public Grid? Strip { get; set; }
     }
@@ -84,10 +91,16 @@ public partial class MainWindow
         StopStripAnimation();
         _selectedClip ??= _clips.FirstOrDefault();
         RecalculateClipStarts();
-        foreach (var clip in _clips)
+        int seams = _clips.Count - 1;
+        for (int i = 0; i < _clips.Count; i++)
         {
+            var clip = _clips[i];
             clip.ShownStart = clip == _selectedClip ? 0 : clip.TrimStart;
             clip.ShownEnd = clip == _selectedClip ? clip.Duration : clip.TrimEnd;
+            clip.VisualBefore = clip == _selectedClip ? HandleWidth : 0;
+            clip.VisualAfter = clip == _selectedClip ? HandleWidth : 0;
+            clip.VisualTrimStart = clip.TrimStart;
+            clip.VisualTrimEnd = clip.TrimEnd;
         }
         RebuildThumbnailStrips();
         UpdateTrimVisuals();
@@ -116,8 +129,8 @@ public partial class MainWindow
         for (int i = 0; i < _clips.Count; i++)
         {
             var item = _clips[i];
-            double before = item == _selectedClip ? HandleWidth : 0;
-            double after = (item == _selectedClip ? HandleWidth : 0) + (i < seams ? gap : 0);
+            double before = item.VisualBefore;
+            double after = item.VisualAfter + (i < seams ? gap : 0);
             item.StripLeft = x + before;
             item.StripWidth = (item.ShownEnd - item.ShownStart) * _filmstripScale;
             double column = before + item.StripWidth + after;
@@ -138,20 +151,49 @@ public partial class MainWindow
     private void SelectClip(TimelineClip clip)
     {
         if (_selectedClip == clip) return;
+        var from = CaptureClipVisuals();
         StopStripAnimation();
         _selectedClip = clip;
         UpdateClipSelection();
+        AnimateTimelineTransition(from);
+    }
+
+    private readonly record struct ClipVisualState(double ShownStart, double ShownEnd, double Before, double After, double TrimStart, double TrimEnd);
+
+    private Dictionary<TimelineClip, ClipVisualState> CaptureClipVisuals() =>
+        _clips.ToDictionary(
+            c => c,
+            c => new ClipVisualState(c.ShownStart, c.ShownEnd, c.VisualBefore, c.VisualAfter, c.VisualTrimStart, c.VisualTrimEnd));
+
+    private void AnimateTimelineTransition(Dictionary<TimelineClip, ClipVisualState> from)
+    {
+        StopStripAnimation();
+        var targets = _clips.Select(item =>
+        {
+            var start = from.TryGetValue(item, out var f)
+                ? f
+                : new ClipVisualState(item.ShownStart, item.ShownEnd, item.VisualBefore, item.VisualAfter, item.VisualTrimStart, item.VisualTrimEnd);
+            double targetShownStart = item == _selectedClip ? 0 : item.TrimStart;
+            double targetShownEnd = item == _selectedClip ? item.Duration : item.TrimEnd;
+            double targetPad = item == _selectedClip ? HandleWidth : 0;
+            return (Item: item, From: start, TargetShownStart: targetShownStart, TargetShownEnd: targetShownEnd, TargetPad: targetPad);
+        }).ToArray();
+
         UpdateTrimVisuals();
-        var starts = _clips.Select(item => (item, item.ShownStart, item.ShownEnd)).ToArray();
         var clock = Stopwatch.StartNew();
         _stripAnimation = (_, _) =>
         {
-            double t = Math.Clamp(clock.Elapsed.TotalMilliseconds / 160, 0, 1);
+            double t = Math.Clamp(clock.Elapsed.TotalMilliseconds / 160.0, 0, 1);
             double eased = 1 - Math.Pow(1 - t, 3);
-            foreach (var (item, start, end) in starts)
+            foreach (var entry in targets)
             {
-                item.ShownStart = start + ((item == clip ? 0 : item.TrimStart) - start) * eased;
-                item.ShownEnd = end + ((item == clip ? item.Duration : item.TrimEnd) - end) * eased;
+                var item = entry.Item;
+                item.ShownStart = entry.From.ShownStart + (entry.TargetShownStart - entry.From.ShownStart) * eased;
+                item.ShownEnd = entry.From.ShownEnd + (entry.TargetShownEnd - entry.From.ShownEnd) * eased;
+                item.VisualBefore = entry.From.Before + (entry.TargetPad - entry.From.Before) * eased;
+                item.VisualAfter = entry.From.After + (entry.TargetPad - entry.From.After) * eased;
+                item.VisualTrimStart = entry.From.TrimStart + (item.TrimStart - entry.From.TrimStart) * eased;
+                item.VisualTrimEnd = entry.From.TrimEnd + (item.TrimEnd - entry.From.TrimEnd) * eased;
             }
             UpdateTrimVisuals();
             if (t >= 1)
@@ -186,6 +228,8 @@ public partial class MainWindow
         double sourceTime = previous.TrimStart + _editedPlayhead - previous.Start;
         clip.TrimStart = start;
         clip.TrimEnd = end;
+        clip.VisualTrimStart = start;
+        clip.VisualTrimEnd = end;
         RecalculateClipStarts();
         SeekPreview(previous.Start + Math.Clamp(sourceTime - previous.TrimStart, 0, previous.Retained));
         UpdateTrimVisuals();
@@ -200,20 +244,21 @@ public partial class MainWindow
         double right = clip.StripRight;
         TrimMaskCanvas.Clip = new RectangleGeometry(new Rect(left, 0, clip.StripWidth, FilmstripWell.Height),
             ClipCornerRadius, ClipCornerRadius);
-        double start = left + Math.Clamp(clip.TrimStart - clip.ShownStart, 0, shown) * _filmstripScale;
-        double end = left + Math.Clamp(clip.TrimEnd - clip.ShownStart, 0, shown) * _filmstripScale;
+        double start = left + Math.Clamp(clip.VisualTrimStart - clip.ShownStart, 0, shown) * _filmstripScale;
+        double end = left + Math.Clamp(clip.VisualTrimEnd - clip.ShownStart, 0, shown) * _filmstripScale;
         Canvas.SetLeft(TrimStartHandle, start - HandleWidth);
-        Canvas.SetLeft(TrimEndHandle, end);
+        Canvas.SetLeft(TrimEndHandle, end - ClipCornerRadius);
         Canvas.SetLeft(TrimMaskLeft, left);
-        TrimMaskLeft.Width = start - left;
+        TrimMaskLeft.Width = Math.Max(0, start - left);
         Canvas.SetLeft(TrimMaskRight, end);
-        TrimMaskRight.Width = right - end;
+        TrimMaskRight.Width = Math.Max(0, right - end);
         Canvas.SetLeft(TrimSelectionOutline, start);
-        TrimSelectionOutline.Width = end - start;
+        TrimSelectionOutline.Width = Math.Max(0, end - start);
         UpdateTrimColors(clip.TrimStart > 0 || clip.TrimEnd < clip.Duration);
         PlayheadSlider.Margin = new Thickness(_clips[0].StripLeft - PlayheadThumbHalf, 18,
             width - _clips[^1].StripRight - PlayheadThumbHalf, 0);
         ClampPlayheadToTrimBounds();
+        UpdatePlayheadOverlayLine();
         UpdateTrimTimestamp();
     }
 
@@ -222,11 +267,11 @@ public partial class MainWindow
         if (_selectedClip is not { } removed) return;
         CancelCandidate();
         CancelStripScrub();
+        PushUndoSnapshot(CaptureSnapshot());
         if (_playbackItem == removed) ReleaseCurrentPlayer();
         int index = _clips.IndexOf(removed);
         double position = _editedPlayhead - Math.Clamp(_editedPlayhead - removed.Start, 0, removed.Retained);
         _clips.RemoveAt(index);
-        DisposeTimelineClip(removed);
         _selectedClip = _clips.Count == 0 ? null : _clips[Math.Min(index, _clips.Count - 1)];
         _editedPlayhead = position;
         RebuildTimeline();

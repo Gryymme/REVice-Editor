@@ -3,7 +3,8 @@ using System.Globalization;
 namespace REViceEditor.Export;
 
 internal sealed record ExportSettings(string Container, bool Custom, int Height = 0, string? Rate = null,
-    int Quality = 1, string? Codec = null, bool KeepCompatibleVideo = false);
+    int Quality = 1, string? Codec = null, bool KeepCompatibleVideo = false,
+    double AudioVolume = 1.0, string AudioChannelMode = "Same as source");
 internal sealed record VideoSettings(string Codec, string Encoder, int Width, int Height, string Rate, int Quality,
     bool Variable, int TargetBitrate);
 internal sealed record StreamPlan(int Track, string Kind, string InputCodec, bool Copy, string Reason, int Channels,
@@ -90,8 +91,28 @@ internal static class ExportPlanner
                     reason += ", using 8-bit SDR output. Source color and orientation metadata may change";
                 }
                 var widest = tracks.MaxBy(track => track.Channels)!;
-                int channels = widest.Channels;
-                string layout = AudioLayout(widest);
+                string? requestedMode = first.Kind == "audio" ? settings.AudioChannelMode switch
+                {
+                    "Stereo" => "stereo",
+                    "Mono" => "mono",
+                    _ => null
+                } : null;
+                bool volumeChanged = first.Kind == "audio" && Math.Abs(settings.AudioVolume - 1.0) > 0.001;
+                if (first.Kind == "audio" && (requestedMode != null || volumeChanged))
+                {
+                    var audioReasons = new List<string>();
+                    if (reason.Length > 0) audioReasons.Add(reason);
+                    if (requestedMode != null)
+                        audioReasons.Add($"converting audio channels to {(requestedMode == "mono" ? "Mono" : "Stereo")}");
+                    if (volumeChanged)
+                        audioReasons.Add(settings.AudioVolume <= 0.001
+                            ? "muting audio"
+                            : $"setting audio volume to {Math.Round(settings.AudioVolume * 100):0}%");
+                    reason = string.Join("; ", audioReasons);
+                }
+
+                int channels = requestedMode == "mono" ? 1 : requestedMode == "stereo" ? 2 : widest.Channels;
+                string layout = requestedMode ?? AudioLayout(widest);
                 int sampleRate = tracks.Max(track => track.SampleRate);
                 string outputCodec = reason.Length == 0 ? first.Codec : first.Kind == "video" ? codec :
                     !settings.Custom && settings.Container == "mkv" ? "flac" : "aac";
@@ -101,11 +122,19 @@ internal static class ExportPlanner
                         blocked ??= $"The {outputCodec} encoder is unavailable.";
                     if (tracks.Any(track => AudioLayout(track) != layout))
                     {
-                        if (!Speakers.TryGetValue(layout, out var outputSpeakers) || tracks.Any(track =>
-                            !Speakers.TryGetValue(AudioLayout(track), out var speakers) || speakers.Except(outputSpeakers).Any()))
-                            blocked ??= $"Track {i + 1} has channel layouts without a verified lossless speaker mapping.";
+                        if (requestedMode == null)
+                        {
+                            if (!Speakers.TryGetValue(layout, out var outputSpeakers) || tracks.Any(track =>
+                                !Speakers.TryGetValue(AudioLayout(track), out var speakers) || speakers.Except(outputSpeakers).Any()))
+                                blocked ??= $"Track {i + 1} has channel layouts without a verified lossless speaker mapping.";
+                            else
+                                reason += $", mapping speakers to {layout} with unused channels silent";
+                        }
                         else
-                            reason += $", mapping speakers to {layout} with unused channels silent";
+                        {
+                            string fromLayouts = string.Join("/", tracks.Select(track => AudioLayout(track) is { Length: > 0 } l ? l : $"{track.Channels}ch").Distinct());
+                            reason += $", converting from {fromLayouts} to {layout}";
+                        }
                     }
                     if (tracks.Any(track => track.SampleRate != sampleRate)) reason += $", resampling to {sampleRate} Hz";
                     if (tracks.Any(track => track.Codec == "truehd")) reason += ", without TrueHD/Atmos metadata";
@@ -169,7 +198,15 @@ internal static class ExportPlanner
     internal static string? ChannelFilter(TrackInfo input, StreamPlan stream)
     {
         string layout = AudioLayout(input);
-        return layout == stream.Layout ? null : $"pan={stream.Layout}|" + string.Join('|', Speakers[layout].Select(speaker => $"{speaker}={speaker}"));
+        if (layout == stream.Layout) return null;
+        if (Speakers.TryGetValue(stream.Layout, out var targetSpeakers) &&
+            Speakers.TryGetValue(layout, out var sourceSpeakers) &&
+            !sourceSpeakers.Except(targetSpeakers).Any())
+        {
+            return $"pan={stream.Layout}|" + string.Join('|', sourceSpeakers.Select(speaker => $"{speaker}={speaker}"));
+        }
+        // Downmix/upmix (e.g., 7.1/5.1 -> stereo or stereo -> mono): let FFmpeg apply standard -ac / -channel_layout conversion.
+        return null;
     }
 
     internal static string AudioDescription(StreamPlan stream) => stream.Codec == "flac" ? "24-bit lossless" : $"{AudioBitrate(stream.Channels)} kb/s";

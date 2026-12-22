@@ -1,10 +1,10 @@
 # REVice Editor
 
-Lightweight native Windows WPF/XAML video editor for opening a video, trimming, adjusting, filtering, cropping, and saving a copy.
+Lightweight native Windows WPF video editor for previewing, trimming, and exporting a sequence of local clips.
 
 ## Current Status
 
-**Timeline preview.** The editor starts empty. Open or append local MP4, MKV, and MOV clips, play or pause the sequence, and scrub within one overall trim range. The timeline generates representative frames from the original files in the background. See [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) for tested codecs, playback details, and benchmark instructions.
+The editor starts empty. Open or append local MP4, MKV, and MOV clips, trim each clip, or play and scrub the retained sequence. The timeline generates thumbnails from the original files. Save Video exports the retained clips in order and asks for approval when the export plan requires conversion or chapter omission. See [HANDOFF.md](HANDOFF.md) for tool setup, supported paths, and verification commands.
 
 ## Prerequisites
 
@@ -49,6 +49,6 @@ dotnet run -- --sample-preview
 
 Copy the entire project folder (relative paths are used throughout; no machine-specific paths exist in the project file or source code). Install the .NET 8 SDK on the target Windows machine and run the restore/build commands above. `Assets/Fonts/OFL.txt` is automatically copied into `bin\Release\net8.0-windows\Assets\Fonts\OFL.txt`.
 
-## For Codex
+## Contributor handoff
 
-Start with [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) for the complete project map, per-tab inventory, preview-only placeholders, exact integration points, and Release verification summary.
+Start with [HANDOFF.md](HANDOFF.md) for the project map, media preservation rules, known limitations, and verification results.

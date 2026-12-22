@@ -50,7 +50,7 @@ internal static class VideoExporter
                 foreach (var stream in plan.Streams)
                 {
                     if (stream.Copy && packetCut) ConfigurePacketCut(args, stream, cut);
-                    if (!stream.Copy) ConfigureEncoder(args, stream, plan.Video, cut, packetCut);
+                    if (!stream.Copy) ConfigureEncoder(args, stream, plan.Video, plan.Settings, cut, packetCut);
                     if (stream.Language.Length > 0) args.AddRange([$"-metadata:s:{stream.Track}", $"language={stream.Language}"]);
                     if (stream.Title.Length > 0) args.AddRange([$"-metadata:s:{stream.Track}", $"title={stream.Title}"]);
                 }
@@ -174,7 +174,7 @@ internal static class VideoExporter
             $"noise=amount=0:drop='lt(pts*tb,{start})+gte(pts*tb,{end})',setts=pts=PTS-{shift}/TB:dts=DTS-{shift}/TB"]);
     }
 
-    private static void ConfigureEncoder(List<string> args, StreamPlan stream, VideoSettings video, SourceCut cut, bool packetCut)
+    private static void ConfigureEncoder(List<string> args, StreamPlan stream, VideoSettings video, ExportSettings settings, SourceCut cut, bool packetCut)
     {
         int track = stream.Track;
         if (stream.Kind == "audio")
@@ -183,6 +183,8 @@ internal static class VideoExporter
             if (packetCut)
                 filters.Add($"atrim=start={ExportTools.Number(cut.In)}:end={ExportTools.Number(cut.Out)},asetpts=PTS-{ExportTools.Number(cut.In)}/TB");
             if (ExportPlanner.ChannelFilter(cut.Source.Tracks[track], stream) is { } channelFilter) filters.Add(channelFilter);
+            if (Math.Abs(settings.AudioVolume - 1.0) > 0.001)
+                filters.Add(settings.AudioVolume <= 0.001 ? "volume=0" : $"volume={ExportTools.Number(Math.Clamp(settings.AudioVolume, 0.0, 1.0))}");
             if (filters.Count > 0) args.AddRange([$"-filter:{track}", string.Join(',', filters)]);
             args.AddRange([$"-c:{track}", stream.Codec, $"-ac:{track}", $"{stream.Channels}", $"-ar:{track}", $"{stream.SampleRate}"]);
             if (stream.Codec == "flac")

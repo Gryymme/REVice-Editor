@@ -240,6 +240,7 @@ public partial class MainWindow
             clip.View.Visibility = Visibility.Visible;
             if (_isPlaying) clip.Play();
             clip.Position = TimeSpan.FromSeconds(_requestedPosition);
+            RefreshAdjustedPreview();
             return;
         }
         if (clip != _pendingClip || _candidate is not { } item) return;
@@ -269,6 +270,7 @@ public partial class MainWindow
         // Add item to _clips BEFORE ResetHistory so DisposeUnreferencedClips keeps its preview proxy alive while disposing old clips!
         _clips.Add(item);
         ResetHistory();
+        ResetProjectAdjustments();
         _userEditedSaveFileName = false;
         _selectedClip = item;
         _editedPlayhead = 0;
@@ -385,6 +387,7 @@ public partial class MainWindow
 
     private void ReleaseCurrentPlayer()
     {
+        ClearAdjustedPreview();
         ReleaseClip(ref _loadingClip);
         ReleaseClip(ref _activeClip);
         _playbackItem = null;
@@ -433,6 +436,7 @@ public partial class MainWindow
             if (_activeClip != null && _playbackItem != null)
                 SetPlayheadFromPlayback(_playbackItem.Start + Math.Clamp(_activeClip.Position.TotalSeconds -
                     _playbackItem.TrimStart, 0, _playbackItem.Retained));
+            RefreshAdjustedPreview();
             return;
         }
 
@@ -467,6 +471,7 @@ public partial class MainWindow
             if (!_isDraggingPlayhead && !_timestampFadeTimer.IsEnabled)
                 HideTimestampBubbleImmediate();
         }
+        RefreshAdjustedPreview();
     }
 
     private void BeginPreviewScrub()
@@ -495,7 +500,9 @@ public partial class MainWindow
         _requestedPosition = Math.Clamp(seconds - item.Start + item.TrimStart, item.TrimStart, item.TrimEnd);
         if (_playbackItem == item)
         {
+            ClearAdjustedPreview();
             if (_activeClip != null) _activeClip.Position = TimeSpan.FromSeconds(_requestedPosition);
+            RefreshAdjustedPreview();
             return;
         }
         ReleaseCurrentPlayer();

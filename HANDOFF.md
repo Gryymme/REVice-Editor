@@ -1,6 +1,6 @@
 # REVice Editor handoff
 
-REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes clip selection, append pop-up and landing-screen click/drop opening, independent source trims with concentric rounded handle curves, Undo/Redo history with animated top-bar pill, top-right Cancel-to-clear, `<first_clip>_Edited` default export naming, generated thumbnails, working Audio controls (0–100% volume, mute/unmute, Same as source / Stereo / Mono) in preview and export, persisted window state, and Save Video with an inline export plan and yellow rounded progress bar. The Adjust, Filters, and Crop tabs expose controls and UI state; media effects from those tabs remain future work.
+REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes clip selection, independent source trims, Undo/Redo, generated thumbnails, audio processing, fourteen project-wide video adjustments, persisted window state, and Save Video with an inline export plan. Filters and Crop expose UI state and still need media processing.
 
 ## Build and run
 
@@ -44,6 +44,7 @@ Publish explicitly excludes the two executables. To enable Save in a deployed fo
 | Thumbnails | [MainWindow.Thumbnails.cs](MainWindow.Thumbnails.cs) manages strip tiles, visibility requests, job lifetimes, cache, and disposal (including `StereoPreview`/`MonoPreview` copies in `DisposeTimelineClip`). [Controls/VideoThumbnailReader.cs](Controls/VideoThumbnailReader.cs) and [Controls/MediaFoundationInterop.cs](Controls/MediaFoundationInterop.cs) extract video frames on a worker from the original file. |
 | Open and preview | [MainWindow.Playback.cs](MainWindow.Playback.cs) owns `ChooseVideo`, `RequestOpen`, `OnPreviewClipOpened`, `SeekPreview`, `TogglePlayback`, `OnPlaybackTick`, and lazy audio channel preview preparation (`GetPreviewCopyForChannelMode`, `ApplyPreviewAudioChannelMode`, `StartChannelPreviewPreparation`, `UpdatePreviewAudioVolume`). [Controls/PreviewPlayback.cs](Controls/PreviewPlayback.cs) wraps the WPF `MediaElement` with live `Volume`, `IsMuted`, and `ActivePreviewCopy`. [Controls/CompatiblePreview.cs](Controls/CompatiblePreview.cs) manages disposable AAC preview files (mono or stereo, MKV or MP4/MOV). The main window key handler routes Space. |
 | Audio UI and processing | `MainWindow.xaml` contains `AudioToolPanel`, `AudioVolumeSlider` (`Width="168"`), mute toggle, and `Same as source` / `Stereo` / `Mono` selectors (`AudioChannelGrid` `Width="366"` with `Padding="6,0"` so all labels fit at 760 px minimum width). [MainWindow.xaml.cs](MainWindow.xaml.cs) updates `SetMuted`, `OnAudioVolumeChanged`, and `OnAudioChannelChecked`, calling `UpdatePreviewAudioVolume` (instant, no regeneration) and `ApplyPreviewAudioChannelMode`. Export channel conversion and volume filtering are in `ExportPlanner.Create`, `ExportPlanner.ChannelFilter`, and `VideoExporter.ConfigureEncoder`. |
+| Adjust | [MainWindow.Adjustments.cs](MainWindow.Adjustments.cs) owns the project-wide `AdjustValues`, binds the ruler, and schedules adjusted preview samples. [Controls/RulerSlider.xaml.cs](Controls/RulerSlider.xaml.cs) separates transient drag previews from committed values. `MainWindow.History.cs` copies the shared values once per snapshot. [Export/AdjustmentFilters.cs](Export/AdjustmentFilters.cs) builds the shared graph. `ExportTools.RenderAdjustedFrameAsync` and `VideoExporter.ConfigureEncoder` run that graph for preview and export. |
 | Save dialog | Done opens `OpenSaveModal` in [MainWindow.xaml.cs](MainWindow.xaml.cs). [MainWindow.Export.cs](MainWindow.Export.cs) implements `InspectExportInputs`, `RefreshExportPlan` (inline stream copy/convert details, audio output format, notices, and estimated size), `OnExportSaveClick` (no secondary approval pop-up; stale-plan guard refreshes if settings drifted), and cancellation. `MainWindow.xaml` contains `SaveVideoModalOverlay`, Original Quality and Custom settings, filename editing, container tabs, plan and size text, and yellow rounded `ProgressBar.ExportProgress`. |
 | Export | [Export/ExportTools.cs](Export/ExportTools.cs) probes original sources, defines cuts and packet information, and launches helpers. [Export/ExportPlanner.cs](Export/ExportPlanner.cs) makes per-track copy/conversion, layout, chapter, and size decisions. [Export/VideoExporter.cs](Export/VideoExporter.cs) stages and joins segments, verifies the output, and finalizes the destination. |
 
@@ -244,6 +245,119 @@ On the earlier Windows 11 test machine, the interleaved 720p MP4 runs at the con
 
 ## Limitations and next work
 
-- Wire Adjust, Filters, and Crop to processing before promising those effects. The current Save gate requires their defaults (`Adjust` at 0, `Filters` at `ORIGINAL`, `Crop` at `FREE` or `ORIGINAL`). Open ClipClipGO remains a placeholder. There is no project save file or window bounds/position persistence beyond `WindowState` (`window-state.txt`).
+- Wire Filters and Crop to processing. The current Save gate requires `Filters` at `ORIGINAL` and `Crop` at `FREE` or `ORIGINAL`. Open ClipClipGO remains a placeholder. There is no project save file or window bounds/position persistence beyond `WindowState` (`window-state.txt`).
 - Multi-clip exports require compatible track counts and kinds. Subtitle and attachment timestamp remapping, unverified speaker mappings, and HDR encoding or tone mapping remain unsupported. The planner blocks those cases instead of silently dropping content. Broader codec, container, HDR metadata, and variable timing coverage outside the tested H.264 MKV path remains unverified.
 - The current code relies on WPF and Windows codecs for preview seeking and rendering. Cross-clip decoder opening, exact preview frame presentation near edits, performance on a two-vCPU/4 GB runner, and compatibility with other Windows builds remain unverified for the current build. The foreground theme tests use the app's setting. They do not establish live OS theme-change behavior or physical touchpad panning on this pass.
+
+## Project-wide Adjust implementation and verification
+
+`dotnet build REViceEditor.csproj -c Release --no-restore` succeeded with **0 warnings and 0 errors**. The existing FFmpeg helper supplies paused Adjust preview and export filtering. The optional helper packaging, audio channel processing, and original-source preservation rules still apply.
+
+One committed set of `AdjustValues` belongs to the project. Selecting another clip leaves the ruler unchanged. Every clip uses these values, including clips appended later. `EditorSnapshot` copies the adjustment set once and still stores trim bounds independently for each clip. Opening a replacement project or clearing the timeline resets adjustments. Undo of Clear restores the shared settings along with the clips. Moving the ruler previews a transient tick without modifying the project. Release snaps and commits once. Escape cancels the drag. `0` or numpad `0` on the focused ruler resets the selected adjustment as an undoable edit. Zero is neutral for all 14 settings. Sharpness, Definition, and Noise Reduction use 0–100. All other settings use −100–100.
+
+`MainWindow.Adjustments.cs` samples the latest ruler value and source timestamp on a 125 ms cadence during a drag or playback. One FFmpeg frame render can be in flight. The WPF player continues to own audio and the timeline clock. Adjusted PNG samples are displayed over the native video as they become available. Explicit seeks, clip changes, reversals, and commit/cancel invalidate obsolete work. Playback samples more than 550 ms from the native clock are discarded. The paused frame comes from FFmpeg seeking and can differ by a frame from the native decoder's positioning. Source effects run before preview scaling to preserve spatial kernel sizes. This is a sampled preview, with a maximum cadence of about eight samples per second. Long-GOP 4K performance and color-managed/HDR preview remain outside the verified path. Save Video rejects HDR video encoding and discloses allowed encoded output as 8-bit SDR.
+
+The shared order is normalized luma, saturation and vibrance, color balance, spatial noise reduction, local definition, fine sharpening, and vignette. `InspectExportInputs` snapshots the shared graph once and passes it to every retained range. With all values at zero, the graph is empty and compatible passthrough decisions remain available. With Adjust enabled, the joined video lane is encoded to a common format. Compatible audio continues to copy from the original, including TrueHD/Atmos. The inline Save plan identifies Adjust as a reason for encoding and keeps the audio copy decision separate.
+
+| Setting | Representative ruler values | Expected result on the chart |
+|---|---:|---|
+| Exposure | −75, +75 | Gain on encoded luma above black. Positive values lift midtones more strongly than the lower grays. |
+| Highlights | −75, +75 | The upper gray steps respond more strongly than shadows. Positive lifts bright footage and negative lowers it. |
+| Shadows | −75, +75 | The lower gray steps respond more strongly than highlights. Positive lifts shadows and negative deepens them. |
+| Contrast | −75, +75 | Compresses or expands tones around the midpoint. Watch the dark and bright steps move in opposite directions. |
+| Brightness | −75, +75 | Adds or subtracts a similar luma offset across non-clipped steps. Compare against the gain from Exposure. |
+| Black Point | −75, +75 | Moves the effective black point. Positive deepens the dark steps and negative lifts them, with much less change near white. |
+| Saturation | −75, +75 | Scales chroma, including strongly colored patches. |
+| Vibrance | −75, +75 | Uses saturation-sensitive color gain. Compare the response of the muted and strong color patches with Saturation. |
+| Warmth | −75, +75 | Negative shifts toward blue, positive toward red/amber. The neutral steps gain a color cast. |
+| Tint | −75, +75 | Negative shifts toward green, positive toward magenta. |
+| Sharpness | +75 | A narrow 3×3 luma kernel boosts fine edges. |
+| Definition | +75 | A wider 11×11 luma kernel boosts local contrast over a broader region. |
+| Noise Reduction | +75 | Spatial thresholded smoothing lowers fine variation while preserving stronger outlines. |
+| Vignette | −75, +75 | Negative lifts the edge region, positive darkens it, and the center changes less. |
+
+The chart fixture is three seconds of 384×256, 10 fps, lossless H.264 with BT.709 tags and a 440 Hz mono AAC track. The upper half is an eight-step neutral ramp. The lower half has muted and strong color regions plus fine and broad luma detail. Generate it from the root with the staged tool:
+
+```powershell
+$dir = 'obj/AdjustVerification'
+New-Item -ItemType Directory -Force $dir | Out-Null
+$chart = "geq=lum='if(lt(Y,H/2),30+194*floor(8*X/W)/7,128+16*sin(PI*X/16)+7*sin(PI*X/2)*cos(PI*Y/3)+12*sin(PI*Y/28))':cb='128+if(lt(Y,H/2),0,if(lt(X,W/2),12,48))':cr='128+if(lt(Y,H/2),0,if(lt(X,W/2),18,56))'"
+& .\tools\PreviewCompatibility\ffmpeg.exe -nostdin -hide_banner -v error -n -filter_threads 2 `
+    -f lavfi -i "nullsrc=s=384x256:r=10:d=3,$chart" `
+    -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=3' `
+    -c:v libx264 -preset veryfast -crf 0 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 `
+    -color_trc bt709 -g 10 -keyint_min 10 -bf 0 -c:a aac -b:a 96k "$dir/chart.mp4"
+```
+
+To repeat manually, open the chart and append a second copy. On clip 1, set Exposure to +65. Switch to clip 2 and check the same ruler value and paused effect. Undo to zero and redo to +65, then append a third copy and check that it inherits +65. Trim only clip 3 and check that clip 1 retains its full range. Restore clip 3 to full range, save the MKV join, and compare the three sections against the original chart. Check that the inline plan explains Adjust encoding and compatible untouched audio copies. At all zero, check the plan offers passthrough.
+
+The ignored local harnesses are available in this workspace. With the staged tools beside their executables, `dotnet build obj/PreviewVerification/Verification.csproj -c Release -o obj/AdjustVerification/foreground-bin` builds the STA harness. Run `& ./obj/AdjustVerification/foreground-bin/Verification.exe --adjust-project` for the current three-clip scenario. Confirm the copied `REViceEditor.dll` matches `bin/Release/net8.0-windows/REViceEditor.dll` when reusing a harness directory. The historical filter engine checks live under `obj/AdjustVerification/`.
+
+- `obj/AdjustVerification/project-foreground.txt` records 18 passing checks against the current Release build. The harness set Exposure to +65 on clip 1, checked clip 2, verified shared undo/redo and the neutral passthrough plan, appended clip 3, and verified independent trims. It saved all three clips through Save Video and the Windows picker.
+- `obj/AdjustVerification/project-export.txt` records the decoded export checks. The chart region measured mean luma 189.750 in all three sections at 1.1, 4.1, and 7.1 seconds, compared with 115.125 in the unadjusted source. The output lasted 9.029 seconds and all 426 audio packet hashes matched the source repeated three times.
+- `obj/AdjustVerification/engine-final.txt` records 97 passing checks. It compares 25 nonzero cases in paused frames and decoded exports, checks the expected directions and tonal regions, verifies all-zero passthrough by packet hash, and covers combined per-clip settings, retained-only exports, and identical audio packets in the full join.
+- `obj/AdjustVerification/foreground-final.txt` records 78 passing desktop checks from the initial Adjust milestone. Its per-clip expectations predate the shared project state. Use `--adjust-project` for current state behavior.
+- `obj/AdjustVerification/truehd.txt` records a real adjusted MKV export of `Sample-Video/Amaze.mkv` from 0–10.417 s. Its video required encoding and **12,500 retained TrueHD/Atmos audio packets** matched their original payloads in order.
+
+## Independent Adjust Verification
+
+Independent verification was run against the Release build (`dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed, 0 warnings, 0 errors**) using an external STA WPF harness driving the real compiled `REViceEditor.dll` (`MainWindow`, `RequestOpen`, `SelectClip`, `AdjustRulerSlider`, `Undo`/`Redo`, `AdjustmentFilters`, `ExportPlanner`, and `VideoExporter.SaveAsync`) with bundled `tools/PreviewCompatibility/ffmpeg.exe` and `ffprobe.exe`. **No implementation files were modified.**
+
+**Test clips & timestamps (3 distinct 3 s, 384×256, 10 fps lossless H.264 BT.709 + 440 Hz mono AAC clips with identical codec parameters):**
+- **Clip 1 (`clip1.mp4`):** 8-step ascending neutral gray ramp (top), muted & strong color patches + fine/broad detail (bottom). Retained `0.5–2.0 s` (`1.5 s`), source sample `1.0 s`, exported sample `0.5 s`. Neutral baseline: `MeanY=120.80`, `Chroma=53.20`, 8-step ramp luma `[14.6, 45.6, 78.6, 110.6, 142.6, 174.6, 207.6, 240.6]`.
+- **Clip 2 (`clip2.mp4`):** 8-step descending neutral gray ramp (top), distinct shifted chroma/detail (bottom). Retained `0.5–2.5 s` (`2.0 s`), source sample `1.5 s`, exported sample `2.5 s`. Neutral baseline: `MeanY=124.77`, `Chroma=57.97`, ramp `[240.6, 207.6, 174.6, 142.6, 110.6, 78.6, 45.6, 14.6]`.
+- **Clip 3 (`clip3.mp4`):** 8-step ascending ramp `40–220` (top), distinct color/detail pattern (bottom). Retained `0.5–2.0 s` (`1.5 s`), source sample `1.2 s`, exported sample `4.2 s`. Neutral baseline: `MeanY=129.69`, `Chroma=56.98`, ramp `[25.6, 54.6, 85.6, 115.6, 144.6, 174.6, 205.6, 235.6]`.
+
+Each setting was tested individually at `+75` (and `-75` for all 11 signed settings) across Clip 1 → Clip 2 (confirming ruler retention & preview update) → append Clip 3 while active (confirming ruler unchanged & preview inheritance) → export all 3 retained ranges in one MKV → decode all 3 sections → reset to `0` (confirming `AdjustedPreviewImage.Visibility == Collapsed` on all 3 clips).
+
+| Setting | Preview | Export | Evidence or reproduction steps |
+|---|---|---|---|
+| Exposure | Pass | Pass | `+75`: `c1 ΔY=+75.7`; `-75`: `c1 ΔY=-58.8`. All 3 clips matched in preview & export; returning to `0` cleared preview on all 3 clips. |
+| Highlights | Pass | Pass | Fixed 8-step ramp deltas in 3-clip MKV export — `+75` (`c1`: `0, 0, +1, +4, +7, +14, +24, +14`; `c2` mirrored; `c3`: `0, 0, +1, +3, +8, +14, +23, +19`); `-75` (`c1`: `-2, -1, -3, -4, -8, -15, -26, -40`; `c2` mirrored; `c3`: `-1, -1, -3, -5, -9, -15, -25, -37`). Upper steps move far more than shadows; step 7 caps near studio white at `+75`. |
+| Shadows | Pass | Pass | Fixed 8-step ramp deltas — `+75` (`c1`: `+35, +22, +12, +7, +3, +1, 0, 0`; `c2` mirrored; `c3`: `+29, +20, +11, +6, +2, +1, 0, 0`); `-75` (`c1`: `-14.6, -23, -14, -8, -5, -2, -1, -2`; `c2` mirrored; `c3`: `-25.6, -21, -13, -7, -3, -2, -2, -1`). Lower steps respond strongly; step 0 hits studio black floor at `-75`. |
+| Contrast | Pass | Pass | `+75`: `c1 ΔSpread=+19.2`; `-75`: `c1 ΔSpread=-78.0`. All 3 clips moved in expected opposite directions in preview & export. |
+| Brightness | Pass | Pass | `+75`: `c1 ΔY=+32.0`; `-75`: `c1 ΔY=-33.7`. Consistent across all 3 clips in preview & export. |
+| Black Point | Pass | Pass | Fixed 8-step ramp deltas — `+75` deepens dark steps (`c1`: `-14.6, -24, -21, -17, -14, -9, -6, -3`; `c2` mirrored; `c3`: `-25.6, -24, -21, -16, -14, -9, -6, -2`); `-75` lifts dark steps (`c1`: `+22, +20, +16, +13, +10, +7, +3, +1`; `c2` mirrored; `c3`: `+21, +19, +15, +13, +9, +7, +3, +1`). |
+| Saturation | Pass | Pass | `+75`: `c1 ΔSat=+60.7`; `-75`: `c1 ΔSat=-107.8`. All 3 clips passed preview & export. |
+| Vibrance | Pass | Pass | `+75`: `c1 ΔMuted=+26.1, ΔStrong=+64.9`; `-75`: `c1 ΔMuted=-20.9, ΔStrong=-29.6`. All 3 clips passed preview & export. |
+| Warmth | Pass | Pass | `+75`: `c1 Δ(R-B)=+30.7`; `-75`: `c1 Δ(R-B)=-28.8`. All 3 clips passed preview & export. |
+| Tint | Pass | Pass | `+75`: `c1 Δ(Mag-G)=+18.3`; `-75`: `c1 Δ(Mag-G)=-20.2`. All 3 clips passed preview & export. |
+| Sharpness | Pass | Pass | Unsigned (`Minimum=0`). Export `+75`: `c1 FineEdge 13.2 → 18.5`. Scaled preview (`810×540`) `+75`: `FineEdge 8.03 → 11.84` (+47.4%) vs identically scaled neutral preview (`8.03`). All 3 clips passed. *(See minor `RulerSlider.Value` coercion note below.)* |
+| Definition | Pass | Pass | Unsigned (`Minimum=0`). Export `+75`: `c1 Broad 14.1 → 16.2`. Scaled preview (`810×540`) `+75`: `Broad 7.80 → 9.90` (+26.9%) vs identically scaled neutral preview (`7.80`). All 3 clips passed. *(See minor `RulerSlider.Value` coercion note below.)* |
+| Noise Reduction | Pass | Pass | Unsigned (`Minimum=0`). Export `+75`: `c1 FineVar 41.4 → 7.2` (strong spatial smoothing). All 3 clips passed preview & export. *(See minor `RulerSlider.Value` coercion note below.)* |
+| Vignette | Pass | Pass | `+75`: `c1 Δ(Corner-Center)=-56.4` (darkened edges); `-75`: `c1 Δ(Corner-Center)=+47.0` (brightened edges). All 3 clips passed preview & export. |
+
+### Shared State, Regression & Code Findings (For Codex)
+
+- **Combined adjustments (Pass — automated):** Set `EXPOSURE=+35`, `SATURATION=+50`, `WARMTH=+40`, `SHARPNESS=+55`, `VIGNETTE=+45`; switching across Clips 1, 2, and 3 preserved all 5 ruler values and exported cleanly (`exp-combined.mkv`).
+- **Undo & Redo (Pass — automated):** Changing `EXPOSURE` from `35` to `80`, running `Undo()` → `35`, `Redo()` → `80`; Clip 3 preview updated (`MeanY=188.26`).
+- **All-zero video passthrough (Pass — automated):** `AdjustmentFilters.Build` returns `""` when all settings are `0`. Whole-clip `clip1.mp4` remuxed to MKV preserved all **30/30 video packet SHA-256 hashes identically**. *(Note: trimmed non-keyframe `0.5–2.0 s` cuts with `-g 10` require re-encoding as expected, independent of Adjust.)*
+- **Rapid clip switching / adjustment (Pass — automated):** Rapidly toggling `BRIGHTNESS` (`+60` → `-60`) and switching Clips 1 → 3 settled with `_displayedAdjustment.Clip == clip3` and exact `-0.108` (`0.18 × -0.60`) filter string (no stale frame).
+- **Finding 1 — Threading assumption in `MainWindow.Adjustments.cs:111`:** `RenderAdjustedPreviewAsync` sets `AdjustedPreviewImage.Source` and `Visibility` directly after `await Task.Delay(90)` / `await Task.Run(...)` without `Dispatcher.InvokeAsync(...)`. Normal `app.Run()` launches work because WPF installs `DispatcherSynchronizationContext`, but an STA host running `Dispatcher.PushFrame` without setting `SynchronizationContext.Current` throws an unobserved `InvalidOperationException` (*"The calling thread cannot access this object because a different thread owns it."*), leaving `_displayedAdjustment` non-null while `AdjustedPreviewImage` stays `Collapsed` with `Source == null` and no error notice.
+- **Finding 2 — Minor `RulerSlider.Value` coercion gap (`Controls/RulerSlider.xaml.cs`):** `ValueProperty` has no `CoerceValueCallback`. Interactive mouse drag and keyboard stepping respect `Minimum = 0` for `SHARPNESS`, `DEFINITION`, and `NOISE REDUCTION`, and `OnAdjustValueChanged` clamps `AdjustValues[name]` to `0`, **but** programmatically setting `AdjustRulerSlider.Value = -50` leaves the dependency property at `-50` while the stored value stays `0`.
+- **Note on preview scaling (`Export/ExportTools.cs:93`):** `RenderAdjustedFrameAsync` scales frames with `scale=960:540:force_original_aspect_ratio=decrease:reset_sar=1` (upscaling `384×256` sources to `810×540`). Because `AdjustmentFilters` runs *before* scaling, spatial kernel sizes remain accurate relative to export; automated tests comparing pixel-level `FineEdge`/`Broad` should compare preview PNGs against an identically scaled neutral frame.
+- **Foreground Windows vs automated checks:** All 14-setting checks above were **automated offscreen STA WPF + real FFmpeg/FFprobe runs** against the compiled Release `REViceEditor.dll`. Interactive foreground desktop mouse-dragging of the ruler, watching visual playback pause/resume notices, and human inspection of real-world camera footage remain unverified in this pass.
+
+## Adjust retest and live ruler preview
+
+Release command `dotnet build REViceEditor.csproj -c Release --no-restore` succeeded with zero warnings and errors. Antigravity's original table reports Pass for all 14 settings in Preview and Export. Its two separate code findings and the foreground drag gap were reproduced with the earlier Release assembly in `obj/AdjustVerification/retest-baseline.txt`.
+
+| Finding | Reproduction and fix | Retest |
+|---|---|---|
+| Preview publication in an STA host without a synchronization context | The old render set `_displayedAdjustment` before writing the WPF image on the wrong thread. `RenderAdjustedPreviewAsync` now performs decode off the UI thread and dispatches validation, publication, and completion explicitly to the window dispatcher. | Set Exposure from a foreground STA callback with `SynchronizationContext.Current` cleared. The current image was published. |
+| Unsigned ruler accepts a negative dependency-property value | Writing −50 left the ruler at −50 while its committed value was zero. `RulerSlider.Value` now coerces writes to the current range and re-coerces on range changes. | The unsigned settings coerce −50 to zero. The signed controls retain the existing range. |
+| Continuous ruler movement delays the image and playback shows no effect | The former renderer restarted a 90 ms debounce on each move and hid the adjusted overlay during playback. The ruler now sends the continuous drag value. The preview scheduler samples the latest input, limits work to one FFmpeg frame render, and drops results for obsolete seeks, gesture reversals, or expired playback timestamps. Releasing the ruler renders the snapped value. Cancel returns to the committed value. | Foreground mouse-down sweeps changed rendered pixels in both directions while paused and during playback. The native clock advanced during playback. Release wrote exactly one history entry, and one Undo restored zero. |
+
+### Preview and Export results
+
+Antigravity's exact three files were unavailable in the project. Replacement charts are under `obj/AdjustVerification/retest-fixtures/`. They use the existing 384×256, 10 fps, three-second BT.709 H.264/AAC chart, a flipped hue-shifted chart, and a lower-range hue-shifted chart. The automated retest used Antigravity's retained ranges (`0.5–2.0`, `0.5–2.5`, `0.5–2.0` s) and source/output sample pairs (`1.0/0.5`, `1.5/2.5`, `1.2/4.2` s).
+
+| Scope | Result |
+|---|---|
+| Preview filters | 75 of 75 sampled frames showed an effect across the three charts. The matrix covers +75 for all 14 settings and −75 for the 11 signed settings. |
+| Export filters | 75 of 75 decoded frames showed an effect at the corresponding output timestamps and matched the preview within the comparison tolerance. The largest mean absolute 8-bit RGB difference was 4.39 levels. No adjustment definitions or export order changed. |
+| Foreground interaction | `obj/AdjustVerification/retest-foreground-final.txt` records 19 checks. They include held sweeps in both playback states, exact snapping and one-step Undo, cancellation, fractional live values, all three unsigned bounds, no-context publication, and obsolete seek/value rejection. |
+| Foreground project sharing | `obj/AdjustVerification/retest-project.txt` records 18 checks, including inheritance on append, shared Undo/Redo, a neutral passthrough plan, and Save Video through the native file picker. `retest-project-frames.txt` confirms equal adjusted luma in all three exported sections. |
+| Foreground sample footage | `obj/AdjustVerification/retest-camera.txt` records five checks with the real 1080p `Sample-Video/Natures_Fury.mkv`. The two captured paused frames at 27 s were inspected at Exposure −50 and +50. The native clock and adjusted images also advanced during playback. |
+
+Run `--independent-retest` on the local console harness to repeat the frame matrix and `--adjust-retest` on the STA harness for the desktop sweep. The 150-check matrix is recorded in `obj/AdjustVerification/independent-retest.txt`. The application runs the same FFmpeg filter chain for preview and export. Adjust values remain project-wide. Full-frame-rate adjusted playback, sustained 4K playback under load, and repeats on Antigravity's exact source files remain unverified.

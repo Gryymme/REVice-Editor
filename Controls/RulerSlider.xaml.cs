@@ -30,7 +30,7 @@ public partial class RulerSlider : UserControl
 
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value), typeof(double), typeof(RulerSlider),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnValuePropertyChanged));
+        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnValuePropertyChanged, CoerceValueToRange));
 
     public static readonly DependencyProperty TickStepProperty = DependencyProperty.Register(
         nameof(TickStep), typeof(double), typeof(RulerSlider),
@@ -49,6 +49,7 @@ public partial class RulerSlider : UserControl
         new PropertyMetadata("Value ruler slider", OnAccessibleLabelChanged));
 
     public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
+    public event Action<double?>? DragPreviewChanged;
 
     private bool _isDragging;
     private bool _didMoveDuringDrag;
@@ -123,9 +124,17 @@ public partial class RulerSlider : UserControl
     {
         if (d is RulerSlider ruler)
         {
+            if (e.Property == MinimumProperty || e.Property == MaximumProperty) ruler.CoerceValue(ValueProperty);
             ruler.RebuildScale();
             ruler.PositionTrackForValue(ruler.Value, animate: false);
         }
+    }
+
+    private static object CoerceValueToRange(DependencyObject d, object value)
+    {
+        var ruler = (RulerSlider)d;
+        double requested = (double)value;
+        return Math.Clamp(double.IsFinite(requested) ? requested : 0, ruler.Minimum, Math.Max(ruler.Minimum, ruler.Maximum));
     }
 
     private static void OnValuePropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -175,6 +184,7 @@ public partial class RulerSlider : UserControl
         PositionTrackForValue(_liveValue, animate: false);
         UpdateDragReadout(_liveValue);
         DragValueText.Visibility = Visibility.Visible;
+        DragPreviewChanged?.Invoke(_liveValue);
     }
 
     /// <summary>Ends a drag, snaps to the nearest tick, hides the readout, and commits Value.</summary>
@@ -187,6 +197,7 @@ public partial class RulerSlider : UserControl
         double snapped = SnapValue(_liveValue);
         SetCurrentValue(ValueProperty, snapped);
         PositionTrackForValue(snapped, animate);
+        DragPreviewChanged?.Invoke(null);
     }
 
     public void CancelDrag()
@@ -195,6 +206,8 @@ public partial class RulerSlider : UserControl
         _isDragging = false;
         DragValueText.Visibility = Visibility.Collapsed;
         PositionTrackForValue(Value, animate: true);
+        ReleaseMouseCapture();
+        DragPreviewChanged?.Invoke(null);
     }
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
@@ -227,6 +240,7 @@ public partial class RulerSlider : UserControl
         _liveValue = Math.Clamp(_dragStartValue + (deltaTicks * TickStep), Minimum, Maximum);
         PositionTrackForValue(_liveValue, animate: false);
         UpdateDragReadout(_liveValue);
+        if (_didMoveDuringDrag) DragPreviewChanged?.Invoke(_liveValue);
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
@@ -251,6 +265,7 @@ public partial class RulerSlider : UserControl
             SetCurrentValue(ValueProperty, snapped);
             PositionTrackForValue(snapped, animate: true);
         }
+        DragPreviewChanged?.Invoke(null);
         e.Handled = true;
     }
 

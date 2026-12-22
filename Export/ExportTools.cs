@@ -16,7 +16,7 @@ internal sealed record TrackInfo(int Index, string Kind, string Codec, string Si
 internal readonly record struct Packet(int Track, double Time, long Size, bool Key, string Hash);
 internal sealed record ExportChapter(double Start, double End, string Title);
 internal sealed record SourceInfo(string Path, double Duration, double Start, long Bytes, long LastWriteTicks, TrackInfo[] Tracks, ExportChapter[] Chapters);
-internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool Whole, Packet[]? Packets)
+internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool Whole, Packet[]? Packets, string AdjustFilter = "")
 {
     public double Length => Out - In;
     private Dictionary<int, (bool Copy, long Size)>? _trackCuts;
@@ -61,7 +61,8 @@ internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool 
 internal static class ExportTools
 {
     private static string Tool(string name) => Path.Combine(AppContext.BaseDirectory, name + ".exe");
-    internal static bool Available => File.Exists(Tool("ffmpeg")) && File.Exists(Tool("ffprobe"));
+    internal static bool FfmpegAvailable => File.Exists(Tool("ffmpeg"));
+    internal static bool Available => FfmpegAvailable && File.Exists(Tool("ffprobe"));
     internal static string Number(double value) => value.ToString("0.#########", CultureInfo.InvariantCulture);
     private static double Parse(string? value) => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0;
     private static double ReadChapterTime(JsonElement chapter, string name) =>
@@ -73,8 +74,33 @@ internal static class ExportTools
         return denominator > 0 ? Parse(pieces[0]) / denominator : 0;
     }
 
-    internal static async Task<string> RunAsync(string tool, IEnumerable<string> args, CancellationToken token,
-        Action<double>? progress = null, Action<string>? readLine = null)
+    internal static Task<string> RunAsync(string tool, IEnumerable<string> args, CancellationToken token,
+        Action<double>? progress = null, Action<string>? readLine = null) => RunOutputAsync(tool, args, token, async reader =>
+        {
+            if (progress == null && readLine == null) return await reader.ReadToEndAsync().ConfigureAwait(false);
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                readLine?.Invoke(line);
+                if (progress != null && line.StartsWith("out_time_us=", StringComparison.Ordinal))
+                    progress(Parse(line[12..]) / 1_000_000);
+            }
+            return "";
+        });
+
+    internal static Task<byte[]> RenderAdjustedFrameAsync(string path, double seconds, string filter, CancellationToken token) =>
+        RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_threads", "2", "-threads", "2", "-protocol_whitelist", "file",
+            "-ss", Number(seconds), "-i", path, "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1",
+            "-vf", (filter.Length == 0 ? "" : filter + ",") + "scale=960:540:force_original_aspect_ratio=decrease:reset_sar=1",
+            "-c:v", "png", "-compression_level", "1", "-pix_fmt", "rgb24", "-threads:v", "1",
+            "-f", "image2pipe", "pipe:1"], token, async reader =>
+        {
+            using var buffer = new MemoryStream();
+            await reader.BaseStream.CopyToAsync(buffer).ConfigureAwait(false);
+            return buffer.ToArray();
+        });
+
+    private static async Task<T> RunOutputAsync<T>(string tool, IEnumerable<string> args, CancellationToken token,
+        Func<StreamReader, Task<T>> readOutput)
     {
         token.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(Tool(tool))
@@ -90,19 +116,7 @@ internal static class ExportTools
             catch (System.ComponentModel.Win32Exception) { }
         });
         var errors = process.StandardError.ReadToEndAsync();
-        string output;
-        if (progress == null && readLine == null)
-            output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
-        else
-        {
-            while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
-            {
-                readLine?.Invoke(line);
-                if (progress != null && line.StartsWith("out_time_us=", StringComparison.Ordinal))
-                    progress(Parse(line[12..]) / 1_000_000);
-            }
-            output = "";
-        }
+        T output = await readOutput(process.StandardOutput).ConfigureAwait(false);
 
         await process.WaitForExitAsync().ConfigureAwait(false);
         string diagnostic = await errors.ConfigureAwait(false);

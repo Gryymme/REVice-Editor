@@ -51,7 +51,7 @@ public partial class MainWindow
             _savedVolumeBeforeMute,
             _selectedAudioChannelIndex,
             SelectedAdjust,
-            new Dictionary<string, double>(AdjustValues, StringComparer.Ordinal),
+            new Dictionary<string, double>(AdjustValues),
             SelectedFilter,
             new Dictionary<string, double>(FilterIntensities, StringComparer.Ordinal),
             SelectedCropPreset);
@@ -66,7 +66,7 @@ public partial class MainWindow
             a.AudioChannelIndex != b.AudioChannelIndex ||
             a.SelectedFilter != b.SelectedFilter ||
             a.SelectedCropPreset != b.SelectedCropPreset ||
-            a.AdjustValues.Count != b.AdjustValues.Count ||
+            !ValuesEqual(a.AdjustValues, b.AdjustValues) ||
             a.FilterIntensities.Count != b.FilterIntensities.Count)
             return false;
 
@@ -78,15 +78,15 @@ public partial class MainWindow
                 return false;
         }
 
-        foreach (var (k, v) in a.AdjustValues)
-            if (!b.AdjustValues.TryGetValue(k, out var bv) || Math.Abs(v - bv) > 0.001)
-                return false;
         foreach (var (k, v) in a.FilterIntensities)
             if (!b.FilterIntensities.TryGetValue(k, out var bv) || Math.Abs(v - bv) > 0.001)
                 return false;
 
         return true;
     }
+
+    private static bool ValuesEqual(Dictionary<string, double> a, Dictionary<string, double> b) =>
+        a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out double value) && Math.Abs(value - pair.Value) <= .001);
 
     private void PushUndoSnapshot(EditorSnapshot before)
     {
@@ -177,6 +177,7 @@ public partial class MainWindow
             SetPreviewPlaying(false);
             _trimDragHandle?.CancelDrag();
             _playheadThumb?.CancelDrag();
+            AdjustRulerSlider.CancelDrag();
 
             bool hadPlaybackItem = _playbackItem != null && snapshot.Clips.Any(c => ReferenceEquals(c.Clip, _playbackItem));
             if (!hadPlaybackItem) ReleaseCurrentPlayer();
@@ -221,8 +222,7 @@ public partial class MainWindow
 
             // Restore Adjust values and selection.
             _suppressSliderCallback = true;
-            AdjustValues.Clear();
-            foreach (var (k, v) in snapshot.AdjustValues) AdjustValues[k] = v;
+            AdjustValues = new(snapshot.AdjustValues);
             SelectedAdjust = snapshot.SelectedAdjust;
             foreach (var child in AdjustButtonsRow.Children.OfType<RadioButton>())
                 child.IsChecked = string.Equals(child.Tag as string, SelectedAdjust, StringComparison.Ordinal);
@@ -237,10 +237,7 @@ public partial class MainWindow
             else
             {
                 SelectedAdjustLabel.Text = SelectedAdjust;
-                bool isUnsigned = UnsignedAdjustNames.Contains(SelectedAdjust);
-                AdjustRulerSlider.Minimum = isUnsigned ? 0.0 : -100.0;
-                AdjustRulerSlider.Maximum = 100.0;
-                AdjustRulerSlider.Value = Math.Clamp(AdjustValues.GetValueOrDefault(SelectedAdjust, 0.0), AdjustRulerSlider.Minimum, AdjustRulerSlider.Maximum);
+                SyncAdjustRuler();
                 SelectedAdjustLabel.Opacity = 1;
                 AdjustRulerSlider.Opacity = 1;
                 AdjustRulerSlider.IsHitTestVisible = true;
@@ -326,6 +323,7 @@ public partial class MainWindow
         SetPreviewPlaying(false);
         PushUndoSnapshot(CaptureSnapshot());
         ReleaseCurrentPlayer();
+        ResetProjectAdjustments();
         _clips.Clear();
         _selectedClip = null;
         _editedPlayhead = 0;

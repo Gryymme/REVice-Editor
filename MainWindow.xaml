@@ -34,7 +34,7 @@
                                 PlayheadSlider, TrimStartRatio, TrimEndRatio, SetTrimRange()
           - Audio:              AudioMuteButton, IsAudioMuted, AudioVolumeSlider (0..100),
                                 AudioChannelMode ("Default", "Stereo", "Mono")
-          - Adjust:             SelectedAdjust, AdjustValues (-10..10), AdjustRulerSlider
+          - Adjust:             SelectedAdjust, project-wide AdjustValues, AdjustRulerSlider
           - Filters:            SelectedFilter, FilterIntensities (0..100), FilterIntensitySlider
           - Crop:               SelectedCropPreset ("FREE", "ORIGINAL", ..., "CUSTOM")
           - Save Modal:         SaveVideoModalOverlay, SaveQualityMode, SaveContainer, SaveBaseFileName,
@@ -174,6 +174,12 @@
                            Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="HighQuality"
                            AutomationProperties.Name="Video preview frame" />
+                    <Canvas x:Name="AdjustedPreviewLayer" Panel.ZIndex="1" IsHitTestVisible="False">
+                        <Image x:Name="AdjustedPreviewImage" Visibility="Collapsed" Stretch="Uniform"
+                               Width="{Binding ActualWidth, ElementName=AdjustedPreviewLayer}"
+                               Height="{Binding ActualHeight, ElementName=AdjustedPreviewLayer}"
+                               AutomationProperties.Name="Adjusted paused video frame" />
+                    </Canvas>
                 </Grid>
             </Border>
 
@@ -211,6 +217,10 @@
                                Style="{StaticResource Text.EmptySubtitle}" />
                 </StackPanel>
             </Border>
+            <TextBlock x:Name="AdjustedPreviewNotice" Visibility="Collapsed" IsHitTestVisible="False"
+                       HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,3"
+                       Background="{DynamicResource Brush.WindowBackground}"
+                       Foreground="{DynamicResource Brush.TextSecondary}" />
         </Grid>
 
         <!-- ROW 2: FLOATING ROUNDED BOTTOM PANEL -->
@@ -724,6 +734,8 @@
                                               MaxWidth="640"
                                               HorizontalAlignment="Stretch"
                                               AccessibleLabel="Adjustment value ruler"
+                                              ToolTip="Press 0 to reset this adjustment."
+                                              KeyDown="OnAdjustRulerKeyDown"
                                               ValueChanged="OnAdjustValueChanged" />
                     </StackPanel>
 

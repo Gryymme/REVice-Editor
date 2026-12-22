@@ -71,6 +71,9 @@ internal static class ExportPlanner
                     reason = "an exact trim needs an independent start packet and an exact end boundary";
                 else if (settings.Custom && !settings.KeepCompatibleVideo && first.Kind == "video")
                     reason = "Custom video settings were selected";
+                if (first.Kind == "video" && cuts.Any(cut => cut.AdjustFilter.Length > 0))
+                    reason = reason.Length == 0 ? "Adjust settings are applied to retained footage"
+                        : reason + ", and Adjust settings are applied to retained footage";
 
                 var languages = tracks.Select(track => track.Language).Where(value => value.Length > 0).Distinct().ToArray();
                 var titles = tracks.Select(track => track.Title).Where(value => value.Length > 0).Distinct().ToArray();

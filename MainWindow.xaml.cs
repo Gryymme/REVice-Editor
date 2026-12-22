@@ -11,6 +11,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using REViceEditor.Export;
 
 namespace REViceEditor;
 
@@ -36,17 +37,6 @@ public partial class MainWindow : Window
     private const double MaxZoom = 3.0;
     private const double ZoomStep = 0.5;
 
-    private static readonly HashSet<string> UnsignedAdjustNames = new(StringComparer.Ordinal)
-    {
-        "SHARPNESS", "DEFINITION", "NOISE REDUCTION"
-    };
-
-    private static readonly string[] AdjustNames =
-    [
-        "EXPOSURE", "HIGHLIGHTS", "SHADOWS", "CONTRAST", "BRIGHTNESS",
-        "BLACK POINT", "SATURATION", "VIBRANCE", "WARMTH", "TINT",
-        "SHARPNESS", "DEFINITION", "NOISE REDUCTION", "VIGNETTE"
-    ];
 
     private static readonly (string Name, string AssetFile)[] FilterDefs =
     [
@@ -114,7 +104,6 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _timestampFadeTimer = new() { Interval = TimeSpan.FromMilliseconds(850) };
 
     // Public state properties for Codex handoff & automated checks
-    public Dictionary<string, double> AdjustValues { get; } = new();
     public Dictionary<string, double> FilterIntensities { get; } = new();
     public string SelectedAdjust { get; private set; } = "";
     public string SelectedFilter { get; private set; } = "ORIGINAL";
@@ -151,6 +140,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AdjustRulerSlider.DragPreviewChanged += OnAdjustDragPreviewChanged;
+        _adjustPreviewTimer.Tick += (_, _) => RefreshAdjustedPreview();
         _playbackTimer.Tick += OnPlaybackTick;
         BuildAdjustButtons();
         BuildFilterThumbnails();
@@ -973,10 +964,9 @@ public partial class MainWindow : Window
     private void BuildAdjustButtons()
     {
         AdjustButtonsRow.Children.Clear();
-        for (int i = 0; i < AdjustNames.Length; i++)
+        for (int i = 0; i < AdjustmentFilters.Names.Length; i++)
         {
-            string name = AdjustNames[i];
-            AdjustValues[name] = 0.0;
+            string name = AdjustmentFilters.Names[i];
 
             var btn = new RadioButton
             {
@@ -1054,15 +1044,7 @@ public partial class MainWindow : Window
         SelectedAdjust = name;
         SelectedAdjustLabel.Text = name;
 
-        bool isUnsigned = UnsignedAdjustNames.Contains(name);
-        _suppressSliderCallback = true;
-        AdjustRulerSlider.Minimum = isUnsigned ? 0.0 : -100.0;
-        AdjustRulerSlider.Maximum = 100.0;
-        AdjustRulerSlider.TickStep = 1.0;
-        AdjustRulerSlider.MajorEveryTicks = 10;
-        double saved = AdjustValues.TryGetValue(name, out double v) ? v : 0.0;
-        AdjustRulerSlider.Value = Math.Clamp(saved, AdjustRulerSlider.Minimum, AdjustRulerSlider.Maximum);
-        _suppressSliderCallback = false;
+        SyncAdjustRuler();
 
         AdjustRulerSlider.IsHitTestVisible = true;
         if (wasHidden)
@@ -1081,9 +1063,12 @@ public partial class MainWindow : Window
     private void OnAdjustValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_suppressSliderCallback || _restoringHistory || string.IsNullOrEmpty(SelectedAdjust)) return;
-        if (Math.Abs(e.NewValue - e.OldValue) > 0.001)
-            RecordCurrentStateForUndo();
-        AdjustValues[SelectedAdjust] = e.NewValue;
+        double value = Math.Clamp(e.NewValue, AdjustmentFilters.Minimum(SelectedAdjust), 100);
+        if (Math.Abs(value - AdjustValues[SelectedAdjust]) <= .001) return;
+        RecordCurrentStateForUndo();
+        _liveAdjustValue = null;
+        AdjustValues[SelectedAdjust] = value;
+        RefreshAdjustedPreview();
     }
 
     // -------------------------------------------------------------------

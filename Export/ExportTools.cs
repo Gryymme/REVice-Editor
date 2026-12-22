@@ -1,0 +1,184 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+
+namespace REViceEditor.Export;
+
+internal sealed record TrackInfo(int Index, string Kind, string Codec, string Signature, string Tags,
+    int Width, int Height, string Rate, int SampleRate, int Channels, string Layout, double Bitrate,
+    string PixelFormat, string Transfer, double Rotation, string Language, string Title)
+{
+    public double FramesPerSecond => ExportTools.Rate(Rate);
+}
+
+internal readonly record struct Packet(int Track, double Time, long Size, bool Key, string Hash);
+internal sealed record ExportChapter(double Start, double End, string Title);
+internal sealed record SourceInfo(string Path, double Duration, double Start, long Bytes, long LastWriteTicks, TrackInfo[] Tracks, ExportChapter[] Chapters);
+internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool Whole, Packet[]? Packets)
+{
+    public double Length => Out - In;
+    private Dictionary<int, (bool Copy, long Size)>? _trackCuts;
+    public IEnumerable<Packet> Retained(int track) => (Packets ?? []).Where(p => p.Track == track &&
+        p.Time - Source.Start >= In - ExportPlanner.TimeTolerance &&
+        p.Time - Source.Start < Out - ExportPlanner.TimeTolerance);
+
+    public (bool Copy, long Size) TrackCut(int track)
+    {
+        if (_trackCuts == null) Prepare();
+        return _trackCuts!.GetValueOrDefault(track);
+    }
+
+    public void Prepare()
+    {
+        var cuts = new Dictionary<int, (bool Copy, long Size)>();
+        foreach (var track in Source.Tracks)
+        {
+            long size = 0;
+            double first = double.PositiveInfinity;
+            bool firstKey = false;
+            bool endsAtBoundary = Out >= Source.Duration - ExportPlanner.TimeTolerance;
+            foreach (var packet in Packets ?? [])
+            {
+                if (packet.Track != track.Index) continue;
+                double time = packet.Time - Source.Start;
+                if ((track.Kind != "video" || packet.Key) && Math.Abs(time - Out) <= ExportPlanner.TimeTolerance)
+                    endsAtBoundary = true;
+                if (time < In - ExportPlanner.TimeTolerance || time >= Out - ExportPlanner.TimeTolerance) continue;
+                if (double.IsPositiveInfinity(first)) firstKey = packet.Key;
+                first = Math.Min(first, time);
+                size += packet.Size;
+            }
+            bool startsAtBoundary = In <= ExportPlanner.TimeTolerance ||
+                Math.Abs(first - In) <= ExportPlanner.TimeTolerance && (track.Kind != "video" && track.Codec != "truehd" || firstKey);
+            cuts.Add(track.Index, (Whole || size > 0 && startsAtBoundary && endsAtBoundary, size));
+        }
+        _trackCuts = cuts;
+    }
+}
+
+internal static class ExportTools
+{
+    private static string Tool(string name) => Path.Combine(AppContext.BaseDirectory, name + ".exe");
+    internal static bool Available => File.Exists(Tool("ffmpeg")) && File.Exists(Tool("ffprobe"));
+    internal static string Number(double value) => value.ToString("0.#########", CultureInfo.InvariantCulture);
+    private static double Parse(string? value) => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0;
+    private static double ReadChapterTime(JsonElement chapter, string name) =>
+        double.TryParse(Read(chapter, name), NumberStyles.Float, CultureInfo.InvariantCulture, out double result) ? result : double.NaN;
+    internal static double Rate(string value)
+    {
+        string[] pieces = value.Split('/');
+        double denominator = pieces.Length == 2 ? Parse(pieces[1]) : 1;
+        return denominator > 0 ? Parse(pieces[0]) / denominator : 0;
+    }
+
+    internal static async Task<string> RunAsync(string tool, IEnumerable<string> args, CancellationToken token,
+        Action<double>? progress = null, Action<string>? readLine = null)
+    {
+        token.ThrowIfCancellationRequested();
+        var info = new ProcessStartInfo(Tool(tool))
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (string arg in args) info.ArgumentList.Add(arg);
+        using var process = Process.Start(info) ?? throw new IOException($"Could not start {tool}.");
+        using var cancel = token.Register(() =>
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        });
+        var errors = process.StandardError.ReadToEndAsync();
+        string output;
+        if (progress == null && readLine == null)
+            output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
+        else
+        {
+            while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                readLine?.Invoke(line);
+                if (progress != null && line.StartsWith("out_time_us=", StringComparison.Ordinal))
+                    progress(Parse(line[12..]) / 1_000_000);
+            }
+            output = "";
+        }
+
+        await process.WaitForExitAsync().ConfigureAwait(false);
+        string diagnostic = await errors.ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (process.ExitCode != 0)
+        {
+            string detail = diagnostic.Trim();
+            if (detail.Length > 650) detail = detail[^650..];
+            throw new IOException($"{tool} exited with code {process.ExitCode}. {detail}");
+        }
+        return output;
+    }
+
+    internal static async Task<SourceInfo> ProbeAsync(string path, CancellationToken token)
+    {
+        string result = await RunAsync("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-print_format", "json",
+            "-show_format", "-show_streams", "-show_chapters", "-show_data_hash", "sha256", path], token).ConfigureAwait(false);
+        using var json = JsonDocument.Parse(result);
+        var root = json.RootElement;
+        var format = root.GetProperty("format");
+        TrackInfo[] tracks = root.GetProperty("streams").EnumerateArray().Select(stream =>
+        {
+            string[] identity = ["codec_name", "extradata_hash", "profile", "level", "sample_rate", "channels", "channel_layout",
+                "width", "height", "pix_fmt", "sample_aspect_ratio", "color_range", "color_space", "color_transfer", "color_primaries", "field_order"];
+            var kind = Read(stream, "codec_type");
+            string flags = Read(stream, "disposition");
+            if (kind == "video" && stream.TryGetProperty("disposition", out var disposition) && Read(disposition, "attached_pic") == "1")
+                kind = "attachment";
+            string side = Read(stream, "side_data_list");
+            double rotation = stream.TryGetProperty("side_data_list", out var sideData)
+                ? sideData.EnumerateArray().Sum(item => Parse(Read(item, "rotation"))) : 0;
+            string language = stream.TryGetProperty("tags", out var metadata) ? Read(metadata, "language") : "";
+            string title = metadata.ValueKind == JsonValueKind.Object ? Read(metadata, "title") : "";
+            if (language == "und") language = "";
+            string rate = Read(stream, "avg_frame_rate");
+            if (Rate(rate) <= 0) rate = Read(stream, "r_frame_rate");
+            string tagBitrate = stream.TryGetProperty("tags", out var tagValues)
+                ? tagValues.EnumerateObject().FirstOrDefault(p => p.Name.StartsWith("BPS", StringComparison.OrdinalIgnoreCase)).Value.ToString() : "";
+            double bitrate = Parse(Read(stream, "bit_rate"));
+            return new TrackInfo((int)Parse(Read(stream, "index")), kind, Read(stream, "codec_name"),
+                string.Join("|", identity.Select(name => Read(stream, name))) + "|" + side,
+                flags, (int)Parse(Read(stream, "width")), (int)Parse(Read(stream, "height")), rate,
+                (int)Parse(Read(stream, "sample_rate")), (int)Parse(Read(stream, "channels")), Read(stream, "channel_layout"),
+                bitrate > 0 ? bitrate : Parse(tagBitrate), Read(stream, "pix_fmt"), Read(stream, "color_transfer"),
+                rotation, language, title);
+        }).ToArray();
+        double duration = Parse(Read(format, "duration"));
+        if (duration <= 0 || !tracks.Any(track => track.Kind == "video"))
+            throw new InvalidDataException("The file has no usable video track or duration.");
+        var file = new FileInfo(path);
+        var chapters = root.TryGetProperty("chapters", out var chapterList)
+            ? chapterList.EnumerateArray().Select(chapter => new ExportChapter(
+                ReadChapterTime(chapter, "start_time"), ReadChapterTime(chapter, "end_time"),
+                chapter.TryGetProperty("tags", out var tags) ? Read(tags, "title").Replace("\r\n", "\n").Replace('\r', '\n') : "")).ToArray() : [];
+        return new SourceInfo(path, duration, Parse(Read(format, "start_time")), file.Length, file.LastWriteTimeUtc.Ticks, tracks, chapters);
+    }
+
+    internal static async Task<Packet[]> ProbePacketsAsync(string path, CancellationToken token)
+    {
+        var packets = new List<Packet>();
+        await RunAsync("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-of", "compact=p=0:nk=0",
+            "-show_packets", "-show_entries", "packet=stream_index,pts_time,size,flags,data_hash",
+            "-show_data_hash", "sha256", path], token, readLine: line =>
+            {
+                var columns = line.Split('|', 6);
+                if (columns.Length < 5 || !columns[0].StartsWith("stream_index=", StringComparison.Ordinal) ||
+                    !columns[1].StartsWith("pts_time=", StringComparison.Ordinal) ||
+                    !double.TryParse(columns[1].AsSpan(9), NumberStyles.Float, CultureInfo.InvariantCulture, out double timestamp) ||
+                    !columns[2].StartsWith("size=", StringComparison.Ordinal) || !columns[3].StartsWith("flags=", StringComparison.Ordinal) ||
+                    !columns[4].StartsWith("data_hash=", StringComparison.Ordinal)) return;
+                packets.Add(new Packet((int)Parse(columns[0][13..]), timestamp, (long)Parse(columns[2][5..]),
+                    columns[3].Contains('K'), columns[4][10..]));
+            }).ConfigureAwait(false);
+        return [.. packets];
+    }
+
+    private static string Read(JsonElement value, string name) =>
+        value.TryGetProperty(name, out var property) ? property.ToString() : "";
+}

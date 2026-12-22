@@ -286,7 +286,10 @@
                                 <Grid x:Name="TimelineHost"
                                       Height="106"
                                       VerticalAlignment="Bottom"
-                                      PreviewMouseLeftButtonDown="OnTimelinePreviewClick">
+                                      PreviewMouseLeftButtonDown="OnTimelinePreviewClick"
+                                      PreviewMouseMove="OnStripMouseMove"
+                                      PreviewMouseLeftButtonUp="OnStripMouseUp"
+                                      LostMouseCapture="OnStripLostCapture">
 
                                     <!-- Drag / brief-click timestamp bubble -->
                                     <Canvas x:Name="TimestampOverlayCanvas"
@@ -300,11 +303,20 @@
                                                 BorderBrush="{DynamicResource Brush.TimestampBorder}"
                                                 BorderThickness="1"
                                                 CornerRadius="6"
-                                                Padding="7,2"
+                                                Padding="7,0"
                                                 Canvas.Top="0">
                                             <TextBlock x:Name="PlayheadTimestampText"
                                                        Text="00:00.0"
                                                        Style="{StaticResource Text.TimestampBubble}" />
+                                        </Border>
+                                        <Border x:Name="TrimTimestampBubble"
+                                                Visibility="Collapsed"
+                                                Background="{DynamicResource Brush.TimestampBg}"
+                                                BorderBrush="{DynamicResource Brush.TimestampBorder}"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="7,0">
+                                            <TextBlock x:Name="TrimTimestampText" Style="{StaticResource Text.TimestampBubble}" />
                                         </Border>
                                     </Canvas>
 
@@ -324,14 +336,15 @@
                                                          Rows="1"
                                                          Columns="8"
                                                          IsHitTestVisible="False" />
-                                            <UniformGrid x:Name="ClipThumbnails"
-                                                         Rows="1"
-                                                         Visibility="Collapsed"
-                                                         IsHitTestVisible="False" />
+                                            <Grid x:Name="ClipThumbnails"
+                                                  Visibility="Collapsed"
+                                                  IsHitTestVisible="False" />
 
-                                            <Canvas x:Name="TrimVisualCanvas" IsHitTestVisible="False">
+                                            <Canvas x:Name="TrimMaskCanvas" IsHitTestVisible="False">
                                                 <Rectangle x:Name="TrimMaskLeft" Height="72" Width="0" Canvas.Left="0" Canvas.Top="0" Fill="{DynamicResource Brush.TrimMaskOutside}" />
                                                 <Rectangle x:Name="TrimMaskRight" Height="72" Width="0" Canvas.Left="0" Canvas.Top="0" Fill="{DynamicResource Brush.TrimMaskOutside}" />
+                                            </Canvas>
+                                            <Canvas IsHitTestVisible="False">
                                                 <Border x:Name="TrimSelectionOutline"
                                                         Height="72"
                                                         Width="0"
@@ -339,6 +352,7 @@
                                                         Canvas.Top="0"
                                                         BorderBrush="{DynamicResource Brush.TrimDefault}"
                                                         BorderThickness="0,3,0,3"
+                                                        SnapsToDevicePixels="True"
                                                         Background="Transparent" />
                                             </Canvas>
                                         </Grid>
@@ -386,7 +400,9 @@
                                                Height="72"
                                                Canvas.Left="0"
                                                Canvas.Top="0"
+                                               DragStarted="OnTrimDragStarted"
                                                DragDelta="OnTrimStartDragDelta"
+                                               DragCompleted="OnTrimDragCompleted"
                                                AutomationProperties.Name="Trim start handle"
                                                ToolTip="Drag to adjust trim start" />
                                         <Thumb x:Name="TrimEndHandle"
@@ -394,7 +410,9 @@
                                                Height="72"
                                                Canvas.Left="0"
                                                Canvas.Top="0"
+                                               DragStarted="OnTrimDragStarted"
                                                DragDelta="OnTrimEndDragDelta"
+                                               DragCompleted="OnTrimDragCompleted"
                                                AutomationProperties.Name="Trim end handle"
                                                ToolTip="Drag to adjust trim end" />
                                     </Canvas>
@@ -441,12 +459,15 @@
                                 <Button x:Name="AddVideoButton"
                                         Style="{StaticResource Button.TimelineIcon}"
                                         Margin="0,0,6,0"
+                                        Click="OnAddVideoClick"
                                         ToolTip="Add video"
                                         AutomationProperties.Name="Add video">
                                     <TextBlock Text="&#xE710;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
                                 </Button>
                                 <Button x:Name="RemoveVideoButton"
                                         Style="{StaticResource Button.TimelineIcon}"
+                                        Click="OnRemoveVideoClick"
+                                        IsEnabled="False"
                                         ToolTip="Remove selected video"
                                         AutomationProperties.Name="Remove selected video">
                                     <TextBlock Text="&#xE74D;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
@@ -693,6 +714,7 @@
               MouseLeftButtonDown="OnSaveModalBackdropClick">
             <Border x:Name="SaveVideoModalCard"
                     Width="470"
+                    MaxHeight="{Binding ActualHeight, ElementName=SaveVideoModalOverlay}"
                     CornerRadius="18"
                     Background="{DynamicResource Brush.FloatingPanel}"
                     BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
@@ -705,6 +727,7 @@
                 <Border.RenderTransform>
                     <ScaleTransform x:Name="SaveModalCardScale" ScaleX="1" ScaleY="1" />
                 </Border.RenderTransform>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
                     <!-- Header: REVICE EDITOR eyebrow above Save Video heading -->
                     <TextBlock Text="REVICE EDITOR"
@@ -774,6 +797,7 @@
                                       Grid.Column="1"
                                       Style="{StaticResource ComboBox.ModalDropdown}"
                                       SelectedIndex="0"
+                                      SelectionChanged="OnExportSettingsChanged"
                                       AutomationProperties.Name="Export resolution">
                                 <ComboBoxItem Content="Same as source" />
                                 <ComboBoxItem Content="720p" />
@@ -795,11 +819,15 @@
                                       Grid.Column="1"
                                       Style="{StaticResource ComboBox.ModalDropdown}"
                                       SelectedIndex="0"
+                                      SelectionChanged="OnExportSettingsChanged"
                                       AutomationProperties.Name="Export frame rate">
                                 <ComboBoxItem Content="Same as source" />
                                 <ComboBoxItem Content="24 fps" />
                                 <ComboBoxItem Content="30 fps" />
                                 <ComboBoxItem Content="60 fps" />
+                                <ComboBoxItem Content="23.976 fps" />
+                                <ComboBoxItem Content="29.97 fps" />
+                                <ComboBoxItem Content="59.94 fps" />
                             </ComboBox>
                         </Grid>
                         <Grid>
@@ -814,13 +842,26 @@
                             <ComboBox x:Name="SaveQualityCombo"
                                       Grid.Column="1"
                                       Style="{StaticResource ComboBox.ModalDropdown}"
-                                      SelectedIndex="2"
+                                      SelectedIndex="1"
+                                      SelectionChanged="OnExportSettingsChanged"
                                       AutomationProperties.Name="Export quality">
                                 <ComboBoxItem Content="Low" />
                                 <ComboBoxItem Content="Medium" />
                                 <ComboBoxItem Content="High" />
                             </ComboBox>
                         </Grid>
+                        <DockPanel Margin="0,10,0,0" LastChildFill="False">
+                            <TextBlock Text="Video codec" VerticalAlignment="Center" />
+                            <ComboBox x:Name="SaveCodecCombo" DockPanel.Dock="Right"
+                                      Style="{StaticResource ComboBox.ModalDropdown}" SelectedIndex="0"
+                                      SelectionChanged="OnExportSettingsChanged" AutomationProperties.Name="Video codec">
+                                <ComboBoxItem Content="Suggested" />
+                                <ComboBoxItem Content="H.264" />
+                                <ComboBoxItem Content="HEVC" />
+                                <ComboBoxItem Content="VP9" />
+                                <ComboBoxItem Content="Copy compatible video" />
+                            </ComboBox>
+                        </DockPanel>
                     </StackPanel>
 
                     <!-- Save video as: inline editable hyperlink filename -->
@@ -930,6 +971,19 @@
                                 AutomationProperties.Name="Open ClipClipGO" />
                     </Grid>
 
+                    <TextBlock x:Name="ExportPlanText" TextWrapping="Wrap" FontSize="12"
+                               Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,0,0,8" />
+                    <Button x:Name="ExportAlternativeButton" Style="{StaticResource Button.PillOpen}"
+                            Click="OnExportAlternativeClick" HorizontalAlignment="Left"
+                            Margin="0,0,0,8" Visibility="Collapsed" />
+                    <DockPanel Margin="0,0,0,12">
+                        <TextBlock Text="Estimated file size" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <TextBlock x:Name="ExportSizeText" TextWrapping="Wrap" TextAlignment="Right"
+                                   AutomationProperties.Name="Estimated file size" />
+                    </DockPanel>
+                    <TextBlock x:Name="ExportStatusText" TextWrapping="Wrap" Foreground="{DynamicResource Brush.TextSecondary}" />
+                    <ProgressBar x:Name="ExportProgress" Visibility="Collapsed" Height="5" Minimum="0" Maximum="1" Margin="0,5,0,10" />
+
                     <!-- Bottom-right Cancel (red) and Save (yellow) -->
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="SaveModalCancelButton"
@@ -941,9 +995,11 @@
                         <Button x:Name="SaveConfirmButton"
                                 Style="{StaticResource Button.PillDone}"
                                 Content="Save"
+                                Click="OnExportSaveClick"
                                 AutomationProperties.Name="Save video" />
                     </StackPanel>
                 </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
     </Grid>

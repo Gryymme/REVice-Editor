@@ -1,4 +1,5 @@
 using System.IO;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -9,15 +10,16 @@ namespace REViceEditor.Controls;
 /// <summary>Samples local video files with a dedicated Windows Media Foundation Source Reader.</summary>
 internal static class VideoThumbnailReader
 {
-    internal const int SlotCount = 8;
+    internal const int SlotCount = 16;
     private const int MaximumEdge = 192;
     private const uint MediaFoundationVersion = 0x00020070;
 
-    public static void Read(string path, TimeSpan duration, Action<int, BitmapSource> publish, CancellationToken cancellationToken)
+    public static void Read(string path, TimeSpan duration, int[] slots, Action<int, BitmapSource> publish, CancellationToken cancellationToken)
     {
         MFStartup(MediaFoundationVersion, 0);
         Attributes? attributes = null;
         SourceReader? reader = null;
+        var clock = Stopwatch.StartNew();
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -26,13 +28,34 @@ internal static class VideoThumbnailReader
             MFCreateSourceReaderFromURL(path, attributes, out reader);
             reader.SetStreamSelection(AllStreams, false);
             reader.SetStreamSelection(FirstVideoStream, true);
+            if (duration == TimeSpan.Zero)
+            {
+                reader.GetPresentationAttribute(-1, PresentationDuration, out var value);
+                try
+                {
+                    if (value.Type is not (20 or 21) || value.Ticks <= 0)
+                        throw new InvalidDataException("The source has no thumbnail duration.");
+                    duration = TimeSpan.FromTicks(value.Ticks);
+                }
+                finally { PropVariantClear(ref value); }
+            }
             ConfigureOutput(reader);
-
-            for (int slot = 0; slot < SlotCount; slot++)
+            Trace.WriteLine($"Thumbnails {Path.GetFileName(path)} reader ready {clock.ElapsedMilliseconds} ms");
+            long previous = -1;
+            long sequentialWindow = TimeSpan.TicksPerSecond;
+            foreach (int slot in slots)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 long ticks = (long)(duration.Ticks / (double)SlotCount * (slot + 0.5));
-                var frame = ReadFrame(reader, ticks, cancellationToken);
+                // Seek near the midpoint, but accept an earlier frame inside the same tile.
+                long earliest = duration.Ticks / SlotCount * slot;
+                bool seek = previous < 0 || earliest <= previous || ticks - previous > sequentialWindow;
+                if (seek)
+                    reader.SetCurrentPosition(Guid.Empty, new SeekPosition { Type = 20, Ticks = ticks });
+                var frame = ReadFrame(reader, earliest, out previous, out long firstDecoded, cancellationToken);
+                // On a long GOP, advancing from the previous tile avoids decoding the same prefix again.
+                if (seek && firstDecoded >= 0)
+                    sequentialWindow = (ticks - firstDecoded > 2 * TimeSpan.TicksPerSecond ? 8 : 1) * TimeSpan.TicksPerSecond;
                 if (frame != null)
                     publish(slot, frame);
             }
@@ -42,6 +65,7 @@ internal static class VideoThumbnailReader
             Release(reader);
             Release(attributes);
             MFShutdown();
+            Trace.WriteLine($"Thumbnails {Path.GetFileName(path)} reader released {clock.ElapsedMilliseconds} ms");
         }
     }
 
@@ -75,10 +99,12 @@ internal static class VideoThumbnailReader
         finally { Release(nativeType); }
     }
 
-    private static BitmapSource? ReadFrame(SourceReader reader, long ticks, CancellationToken cancellationToken)
+    private static BitmapSource? ReadFrame(SourceReader reader, long ticks, out long position, out long firstDecoded,
+        CancellationToken cancellationToken)
     {
-        reader.SetCurrentPosition(Guid.Empty, new SeekPosition { Type = 20, Ticks = ticks });
         Sample? preceding = null;
+        position = -1;
+        firstDecoded = -1;
         try
         {
             while (true)
@@ -87,6 +113,8 @@ internal static class VideoThumbnailReader
                 reader.ReadSample(FirstVideoStream, 0, out _, out uint flags, out long timestamp, out var sample);
                 if (sample != null)
                 {
+                    position = timestamp;
+                    if (firstDecoded < 0) firstDecoded = timestamp;
                     Release(preceding);
                     preceding = sample;
                 }

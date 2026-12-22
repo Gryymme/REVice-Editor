@@ -13,6 +13,7 @@ internal static class MediaFoundationInterop
     internal static readonly Guid MajorType = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
     internal static readonly Guid Subtype = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
     internal static readonly Guid FrameSize = new("1652c33d-d6b2-4012-b834-72030849a37d");
+    internal static readonly Guid PresentationDuration = new("6c990d33-bb8e-477a-8598-0d5d96fcd88a");
     internal static readonly Guid DefaultStride = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
     internal static readonly Guid Video = new("73646976-0000-0010-8000-00aa00389b71");
     internal static readonly Guid Rgb32 = new("00000016-0000-0010-8000-00aa00389b71");
@@ -31,6 +32,9 @@ internal static class MediaFoundationInterop
 
     [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode, ExactSpelling = true, PreserveSig = false)]
     internal static extern void MFCreateSourceReaderFromURL(string path, Attributes attributes, out SourceReader reader);
+
+    [DllImport("ole32.dll")]
+    internal static extern int PropVariantClear(ref SeekPosition value);
 
     // PROPVARIANT with VT_I8. Source Reader uses 100-nanosecond offsets for GUID_NULL.
     [StructLayout(LayoutKind.Explicit, Size = 24)]
@@ -70,6 +74,8 @@ internal static class MediaFoundationInterop
         void SetCurrentPosition(in Guid timeFormat, in SeekPosition position);
         void ReadSample(int streamIndex, uint controlFlags, out int actualStreamIndex, out uint streamFlags,
             out long timestamp, out Sample? sample);
+        void _VtblGap2_2();
+        void GetPresentationAttribute(int streamIndex, in Guid key, out SeekPosition value);
     }
 
     [ComImport, Guid("c40a00f2-b93a-4d80-ae8c-5a1c634f58e4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

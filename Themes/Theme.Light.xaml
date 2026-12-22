@@ -59,12 +59,12 @@
     <SolidColorBrush x:Key="Brush.TextMuted" Color="#FF7C7C86" />
 
     <!-- Playhead & drag-only timestamp bubble -->
-    <SolidColorBrush x:Key="Brush.PlayheadLine" Color="#FF111114" />
-    <SolidColorBrush x:Key="Brush.PlayheadCap" Color="#FF111114" />
-    <SolidColorBrush x:Key="Brush.PlayheadCapStroke" Color="#FFFFFFFF" />
-    <SolidColorBrush x:Key="Brush.TimestampBg" Color="#FF1C1C1E" />
-    <SolidColorBrush x:Key="Brush.TimestampBorder" Color="#FF3A3A3E" />
-    <SolidColorBrush x:Key="Brush.TimestampFg" Color="#FFF5F5F7" />
+    <SolidColorBrush x:Key="Brush.PlayheadLine" Color="#FFB77D00" />
+    <SolidColorBrush x:Key="Brush.PlayheadCap" Color="#FFFFCA24" />
+    <SolidColorBrush x:Key="Brush.PlayheadCapStroke" Color="#FF624600" />
+    <SolidColorBrush x:Key="Brush.TimestampBg" Color="#FFFFCA24" />
+    <SolidColorBrush x:Key="Brush.TimestampBorder" Color="#FF624600" />
+    <SolidColorBrush x:Key="Brush.TimestampFg" Color="#FF241900" />
 
     <!-- Visible keyboard focus indicator -->
     <SolidColorBrush x:Key="Brush.FocusRing" Color="#FF1D4ED8" />

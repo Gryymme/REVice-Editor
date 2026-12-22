@@ -20,17 +20,25 @@ public partial class MainWindow
     private readonly DispatcherTimer _playbackTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
     private PreviewPlayback? _pendingClip;
     private PreviewPlayback? _activeClip;
+    private PreviewPlayback? _loadingClip;
+    private TimelineClip? _candidate;
+    private TimelineClip? _playbackItem;
+    private bool _appendCandidate;
+    private double _requestedPosition;
     private CancellationTokenSource? _compatiblePreviewJob;
     private bool _isPlaying;
     private bool _resumeAfterScrub;
     private bool _updatingPlayheadFromPlayback;
 
-    private void OnOpenVideoClick(object sender, RoutedEventArgs e)
+    private void OnOpenVideoClick(object sender, RoutedEventArgs e) => ChooseVideo(false);
+    private void OnAddVideoClick(object sender, RoutedEventArgs e) => ChooseVideo(true);
+
+    private void ChooseVideo(bool append)
     {
         string patterns = string.Join(';', SupportedVideoExtensions.Select(extension => $"*{extension}"));
         var picker = new OpenFileDialog
         {
-            Title = "Open video",
+            Title = append ? "Add video" : "Open video",
             Filter = $"Video files ({patterns})|{patterns}",
             FilterIndex = 1,
             CheckFileExists = true,
@@ -38,13 +46,14 @@ public partial class MainWindow
         };
 
         if (picker.ShowDialog(this) == true)
-            OpenPreviewClip(picker.FileName);
+            RequestOpen(picker.FileName, append);
     }
 
-    private void OpenPreviewClip(string path)
+    private void OpenPreviewClip(string path) => RequestOpen(path, false);
+
+    private void RequestOpen(string path, bool append)
     {
-        CancelCompatiblePreview();
-        ReleaseClip(ref _pendingClip);
+        CancelCandidate();
         if (!SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
             !Uri.TryCreate(path, UriKind.Absolute, out var originalSource) || !originalSource.IsFile || originalSource.IsUnc)
         {
@@ -52,46 +61,83 @@ public partial class MainWindow
             return;
         }
 
-        StagePreviewClip(originalSource);
+        var item = new TimelineClip(originalSource);
+        _candidate = item;
+        _appendCandidate = append && _clips.Count > 0;
+        StagePreviewClip(item);
+        // Prime the left edge without competing with playback preparation for the entire strip.
+        if (_candidate == item)
+            RequestThumbnails(item, [0]);
     }
 
-    private void StagePreviewClip(Uri originalSource, CompatiblePreview? compatiblePreview = null)
+    private void StagePreviewClip(TimelineClip item)
     {
-        // A candidate gets its own element so queued media events carry the identity of the source.
-        var clip = new PreviewPlayback(originalSource, compatiblePreview);
+        var clip = CreatePlayer(item);
         _pendingClip = clip;
-        clip.Opened += OnPreviewClipOpened;
-        clip.Failed += OnPreviewClipFailed;
-        clip.Ended += OnPreviewClipEnded;
-        PreviewMediaHost.Children.Add(clip.View);
         SetPreviewStatus("Opening video…");
         clip.Open();
     }
 
+    private PreviewPlayback CreatePlayer(TimelineClip item)
+    {
+        var clip = new PreviewPlayback(item.OriginalSource, item.Compatibility);
+        clip.Opened += OnPreviewClipOpened;
+        clip.Failed += OnPreviewClipFailed;
+        clip.Ended += OnPreviewClipEnded;
+        PreviewMediaHost.Children.Add(clip.View);
+        return clip;
+    }
+
     private void OnPreviewClipOpened(PreviewPlayback clip)
     {
-        if (clip != _pendingClip) return;
+        if (clip == _loadingClip)
+        {
+            _loadingClip = null;
+            _activeClip = clip;
+            clip.View.Visibility = Visibility.Visible;
+            if (_isPlaying) clip.Play();
+            clip.Position = TimeSpan.FromSeconds(_requestedPosition);
+            return;
+        }
+        if (clip != _pendingClip || _candidate is not { } item) return;
+        _candidate = null;
+        item.Duration = clip.Duration.TotalSeconds;
+        item.TrimEnd = item.Duration;
+
+        if (_appendCandidate)
+        {
+            ReleaseClip(ref _pendingClip);
+            _clips.Add(item);
+            RebuildTimeline();
+            SetPreviewStatus("");
+            return;
+        }
 
         SetPreviewPlaying(false);
+        CancelStripScrub();
         _resumeAfterScrub = false;
         _playheadThumb?.CancelDrag();
-        ReleaseClip(ref _activeClip);
+        ReleaseCurrentPlayer();
+        foreach (var old in _clips) DisposeTimelineClip(old);
+        _clips.Clear();
+        _clips.Add(item);
+        _selectedClip = item;
+        _editedPlayhead = 0;
+        RebuildTimeline();
         _pendingClip = null;
         _activeClip = clip;
+        _playbackItem = item;
 
         clip.View.Visibility = Visibility.Visible;
         ApplyStaticPreviewState(isEmpty: false);
-        SetTrimRange(0, 1);
+        SeekPreview(0);
         SetTimelineZoom(MinZoom);
-        SetPlayheadFromPlayback(0);
-        clip.Position = TimeSpan.Zero;
         SetPreviewStatus("");
-        StartClipThumbnails(clip);
     }
 
     private void OnPreviewClipFailed(PreviewPlayback clip)
     {
-        if (clip == _pendingClip)
+        if (clip == _pendingClip && _candidate is { } item)
         {
             var originalSource = clip.OriginalSource;
             bool missingCodec = clip.DecoderError?.HResult == WindowsCodecNotFound;
@@ -108,7 +154,8 @@ public partial class MainWindow
                     var job = new CancellationTokenSource();
                     _compatiblePreviewJob = job;
                     SetPreviewStatus("Preparing compatible audio…");
-                    _ = PrepareCompatiblePreviewAsync(originalSource, job);
+                    _ = PrepareCompatiblePreviewAsync(item, job);
+                    return;
                 }
                 else
                 {
@@ -119,20 +166,18 @@ public partial class MainWindow
             {
                 SetPreviewStatus(usedFallback ? CompatibilityFailed : missingCodec ? MissingCodecMessage : CannotOpenClip);
             }
+            CancelCandidate();
         }
-        else if (clip == _activeClip)
+        else if (clip == _activeClip || clip == _loadingClip)
         {
             SetPreviewPlaying(false);
             _resumeAfterScrub = false;
-            _playheadThumb?.CancelDrag();
-            ClearClipThumbnails();
-            ReleaseClip(ref _activeClip);
-            ApplyStaticPreviewState(isEmpty: true);
+            ReleaseCurrentPlayer();
             SetPreviewStatus("Playback stopped because Windows couldn’t read the video.");
         }
     }
 
-    private async Task PrepareCompatiblePreviewAsync(Uri originalSource, CancellationTokenSource job)
+    private async Task PrepareCompatiblePreviewAsync(TimelineClip item, CancellationTokenSource job)
     {
         CompatiblePreview? preview = null;
         CancellationToken token = job.Token;
@@ -140,7 +185,7 @@ public partial class MainWindow
         {
             try
             {
-                preview = await Task.Run(() => CompatiblePreview.PrepareAsync(originalSource.LocalPath, token), token)
+                preview = await Task.Run(() => CompatiblePreview.PrepareAsync(item.OriginalSource.LocalPath, token), token)
                     .ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
@@ -155,11 +200,13 @@ public partial class MainWindow
                 if (preview == null)
                 {
                     SetPreviewStatus(CompatibilityFailed);
+                    CancelCandidate();
                     return;
                 }
 
-                StagePreviewClip(originalSource, preview);
+                item.Compatibility = preview;
                 preview = null;
+                StagePreviewClip(item);
             }, DispatcherPriority.Normal).Task.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested || Dispatcher.HasShutdownStarted)
@@ -179,6 +226,21 @@ public partial class MainWindow
         job?.Cancel();
     }
 
+    private void CancelCandidate()
+    {
+        CancelCompatiblePreview();
+        ReleaseClip(ref _pendingClip);
+        if (_candidate is { } item) DisposeTimelineClip(item);
+        _candidate = null;
+    }
+
+    private void ReleaseCurrentPlayer()
+    {
+        ReleaseClip(ref _loadingClip);
+        ReleaseClip(ref _activeClip);
+        _playbackItem = null;
+    }
+
     private void ReleaseClip(ref PreviewPlayback? slot)
     {
         if (slot is not { } clip) return;
@@ -193,10 +255,10 @@ public partial class MainWindow
     private void ClosePreviewPlayback()
     {
         _playbackTimer.Stop();
-        CancelCompatiblePreview();
-        ClearClipThumbnails();
-        ReleaseClip(ref _pendingClip);
-        ReleaseClip(ref _activeClip);
+        StopStripAnimation();
+        CancelCandidate();
+        ReleaseCurrentPlayer();
+        foreach (var item in _clips) DisposeTimelineClip(item);
     }
 
     private void SetPreviewStatus(string text)
@@ -210,20 +272,20 @@ public partial class MainWindow
 
     private void TogglePlayback()
     {
-        if (_activeClip == null) return;
+        if (_clips.Count == 0) return;
 
         if (_isPlaying)
         {
             SetPreviewPlaying(false);
-            SetPlayheadFromPlayback(_activeClip.Position.TotalSeconds);
+            if (_activeClip != null && _playbackItem != null)
+                SetPlayheadFromPlayback(_playbackItem.Start + Math.Clamp(_activeClip.Position.TotalSeconds -
+                    _playbackItem.TrimStart, 0, _playbackItem.Retained));
             return;
         }
 
-        if (PlayheadSlider.Value >= PlayheadSlider.Maximum)
-        {
-            SetPlayheadFromPlayback(PlayheadSlider.Minimum);
-            SeekPreview(PlayheadSlider.Minimum);
-        }
+        bool restart = _editedPlayhead >= TimelineDuration;
+        if (restart || _activeClip == null && _loadingClip == null)
+            SeekPreview(restart ? 0 : _editedPlayhead);
         SetPreviewPlaying(true);
     }
 
@@ -234,19 +296,29 @@ public partial class MainWindow
 
         if (playing)
         {
-            _activeClip?.Play();
+            ShowTimestampBubble();
+            if (_activeClip != null && _playbackItem != null)
+            {
+                _activeClip.Play();
+                // WPF's first Play can reset a seek made while a newly opened clip was paused.
+                _activeClip.Position = TimeSpan.FromSeconds(Math.Clamp(
+                    _editedPlayhead - _playbackItem.Start + _playbackItem.TrimStart,
+                    _playbackItem.TrimStart, _playbackItem.TrimEnd));
+            }
             _playbackTimer.Start();
         }
         else
         {
             _playbackTimer.Stop();
             _activeClip?.Pause();
+            if (!_isDraggingPlayhead && !_timestampFadeTimer.IsEnabled)
+                HideTimestampBubbleImmediate();
         }
     }
 
     private void BeginPreviewScrub()
     {
-        if (_activeClip == null) return;
+        if (_clips.Count == 0) return;
         _resumeAfterScrub = _isPlaying;
         if (_isPlaying) SetPreviewPlaying(false);
     }
@@ -255,25 +327,38 @@ public partial class MainWindow
     {
         bool resume = _resumeAfterScrub;
         _resumeAfterScrub = false;
-        if (_activeClip != null && resume && PlayheadSlider.Value < PlayheadSlider.Maximum)
+        if (_clips.Count > 0 && resume && _editedPlayhead < TimelineDuration)
             SetPreviewPlaying(true);
     }
 
     private void SeekPreview(double seconds)
     {
-        if (_activeClip == null) return;
-        if (_isPlaying && seconds >= PlayheadSlider.Maximum)
+        if (_clips.Count == 0) return;
+        SetPlayheadFromPlayback(seconds);
+        seconds = _editedPlayhead;
+        if (_isPlaying && seconds >= TimelineDuration)
             SetPreviewPlaying(false);
-        _activeClip.Position = TimeSpan.FromSeconds(seconds);
+        var item = ClipAt(seconds);
+        _requestedPosition = Math.Clamp(seconds - item.Start + item.TrimStart, item.TrimStart, item.TrimEnd);
+        if (_playbackItem == item)
+        {
+            if (_activeClip != null) _activeClip.Position = TimeSpan.FromSeconds(_requestedPosition);
+            return;
+        }
+        ReleaseCurrentPlayer();
+        _playbackItem = item;
+        _loadingClip = CreatePlayer(item);
+        _loadingClip.Open();
     }
 
     private void OnPlaybackTick(object? sender, EventArgs e)
     {
-        if (!_isPlaying || _activeClip == null || _isDraggingPlayhead) return;
+        if (!_isPlaying || _activeClip == null || _playbackItem == null || _isDraggingPlayhead) return;
 
-        double position = _activeClip.Position.TotalSeconds;
-        double trimEnd = PlayheadSlider.Maximum;
-        if (position >= trimEnd)
+        double position = _playbackItem.Start + Math.Max(0, _activeClip.Position.TotalSeconds - _playbackItem.TrimStart);
+        if (_playbackItem.End < TimelineDuration && position >= _playbackItem.End)
+            AdvanceClip();
+        else if (position >= TimelineDuration)
             FinishPreviewPlayback();
         else
             SetPlayheadFromPlayback(position);
@@ -282,19 +367,33 @@ public partial class MainWindow
     private void OnPreviewClipEnded(PreviewPlayback clip)
     {
         if (clip == _activeClip && _isPlaying)
+            AdvanceClip();
+    }
+
+    private void AdvanceClip()
+    {
+        if (_playbackItem is not { } item || item == _clips[^1])
+        {
             FinishPreviewPlayback();
+            return;
+        }
+        SeekPreview(item.End);
     }
 
     private void FinishPreviewPlayback()
     {
         SetPreviewPlaying(false);
-        SetPlayheadFromPlayback(PlayheadSlider.Maximum);
-        SeekPreview(PlayheadSlider.Maximum);
+        SeekPreview(TimelineDuration);
     }
 
     private void SetPlayheadFromPlayback(double position)
     {
         _updatingPlayheadFromPlayback = true;
+        if (_clips.Count > 0)
+        {
+            _editedPlayhead = Math.Clamp(position, 0, TimelineDuration);
+            position = ToDisplayTime(_editedPlayhead);
+        }
         PlayheadSlider.Value = Math.Clamp(position, PlayheadSlider.Minimum, PlayheadSlider.Maximum);
         _updatingPlayheadFromPlayback = false;
     }

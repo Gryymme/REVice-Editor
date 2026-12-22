@@ -4,7 +4,7 @@ Lightweight native Windows WPF/XAML video editor for opening a video, trimming, 
 
 ## Current Status
 
-**Single-video preview.** The editor starts empty. Open a local MP4, MKV, or MOV with H.264 video and optional AAC audio, play or pause it, and scrub within the selected trim range. The timeline uses the clip’s duration and generates frames from the clip in the background. See [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) for tested codecs, playback details, and benchmark instructions.
+**Timeline preview.** The editor starts empty. Open or append local MP4, MKV, and MOV clips, play or pause the sequence, and scrub within one overall trim range. The timeline generates representative frames from the original files in the background. See [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) for tested codecs, playback details, and benchmark instructions.
 
 ## Prerequisites
 

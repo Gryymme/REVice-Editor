@@ -1,10 +1,13 @@
+# Build output and generated video fixtures or verification exports
 bin/
 obj/
 /tools/PreviewCompatibility/ffmpeg.exe
+/tools/PreviewCompatibility/ffprobe.exe
 .nuget/
 .vs/
 *.user
 *.suo
 
-# Sample files
+# Local test videos and temporary playback copies
 /Sample-Video/
+/preview-cache/

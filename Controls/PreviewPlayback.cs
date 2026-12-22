@@ -19,6 +19,7 @@ internal sealed class PreviewPlayback : IDisposable
     };
 
     private readonly DispatcherTimer _openTimeout = new() { Interval = TimeSpan.FromSeconds(20) };
+    // The timeline clip owns this copy across player switches.
     private readonly CompatiblePreview? _compatiblePreview;
 
     public PreviewPlayback(Uri originalSource, CompatiblePreview? compatiblePreview = null)
@@ -87,6 +88,5 @@ internal sealed class PreviewPlayback : IDisposable
         _media.MediaEnded -= OnMediaEnded;
         _media.Close();
         _media.Source = null;
-        _compatiblePreview?.Dispose();
     }
 }

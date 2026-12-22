@@ -135,8 +135,8 @@ public partial class MainWindow : Window
         2 => "Mono",
         _ => "Default"
     };
-    public double TrimStartRatio => _trimStartRatio;
-    public double TrimEndRatio => _trimEndRatio;
+    public double TrimStartRatio => _selectedClip is { } clip ? clip.TrimStart / clip.Duration : _trimStartRatio;
+    public double TrimEndRatio => _selectedClip is { } clip ? clip.TrimEnd / clip.Duration : _trimEndRatio;
     public string SelectedSection => _selectedSegmentIndex switch
     {
         1 => "Audio",
@@ -157,7 +157,12 @@ public partial class MainWindow : Window
         _timestampFadeTimer.Tick += (_, _) =>
         {
             _timestampFadeTimer.Stop();
-            if (!_isDraggingPlayhead) FadeOutTimestampBubble();
+            if (!_isDraggingPlayhead && !_isPlaying) FadeOutTimestampBubble();
+        };
+        TimelineHost.LayoutUpdated += (_, _) =>
+        {
+            if (PlayheadTimestampBubble.IsVisible)
+                PositionTimestampBubble();
         };
 
         Loaded += OnWindowLoaded;
@@ -183,6 +188,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _timestampFadeTimer.Stop();
+        CancelExportInspection();
         ClosePreviewPlayback();
         _hwndSource?.RemoveHook(OnWindowMessage);
         base.OnClosed(e);
@@ -259,9 +265,16 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
+            if (_trimDragHandle is { } handle)
+            {
+                handle.CancelDrag();
+                e.Handled = true;
+                return;
+            }
             if (_isDraggingPlayhead)
             {
-                _playheadThumb?.CancelDrag();
+                if (_stripScrub) CancelStripScrub();
+                else _playheadThumb?.CancelDrag();
                 e.Handled = true;
             }
         }
@@ -287,8 +300,8 @@ public partial class MainWindow : Window
 
     public void ApplyStaticPreviewState(bool isEmpty)
     {
-        bool showSample = !isEmpty && _activeClip == null;
-        bool showClip = !isEmpty && _activeClip != null;
+        bool showSample = !isEmpty && _clips.Count == 0;
+        bool showClip = !isEmpty && _clips.Count > 0;
         if (showSample)
         {
             SamplePreviewImage.Source ??= new BitmapImage(new Uri("pack://application:,,,/REViceEditor;component/Assets/Samples/sample-frame.png"));
@@ -314,7 +327,8 @@ public partial class MainWindow : Window
         DoneButton.IsEnabled = !isEmpty;
         ZoomInButton.IsEnabled = !isEmpty;
         ZoomOutButton.IsEnabled = !isEmpty;
-        AddVideoButton.IsEnabled = !isEmpty;
+        AddVideoButton.IsEnabled = true;
+        UpdateClipSelection();
 
         HideTimestampBubbleImmediate();
     }
@@ -352,8 +366,6 @@ public partial class MainWindow : Window
         SyncExternalScrollBar();
     }
 
-    private void OnAddVideoClick(object sender, RoutedEventArgs e) => AppendSampleClip();
-
     public void AppendSampleClip()
     {
         if (FilmstripThumbnails.Children.Count == 0)
@@ -388,7 +400,12 @@ public partial class MainWindow : Window
         SyncExternalScrollBar();
     }
 
-    private void OnTimelineScrollChanged(object sender, ScrollChangedEventArgs e) => SyncExternalScrollBar();
+    private void OnTimelineScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        SyncExternalScrollBar();
+        QueueVisibleThumbnails();
+        UpdateTrimTimestamp();
+    }
 
     private void OnExternalTimelineScrollValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
@@ -430,7 +447,7 @@ public partial class MainWindow : Window
         double w = GetTimelineWidth();
         double h = FilmstripWell.ActualHeight > 0 ? FilmstripWell.ActualHeight : FilmstripWell.Height;
         if (w <= 0 || h <= 0) return;
-        FilmstripWell.Clip = new RectangleGeometry(new Rect(0, 0, w, h), 8, 8);
+        FilmstripWell.Clip = new RectangleGeometry(new Rect(0, 0, w, h), ClipCornerRadius, ClipCornerRadius);
     }
 
     // -------------------------------------------------------------------
@@ -989,14 +1006,10 @@ public partial class MainWindow : Window
     {
         // Show timestamp briefly when clicking/tapping the timeline track (outside trim handles)
         if (e.OriginalSource is DependencyObject src && IsDescendantOf(src, TrimHandlesCanvas)) return;
-        if (_activeClip != null && e.OriginalSource is DependencyObject source &&
-            !IsDescendantOf(source, PlayheadSlider) && e.GetPosition(FilmstripWell).Y >= 0 &&
-            PlayheadSlider.Template.FindName("PART_Track", PlayheadSlider) is Track track)
+        if (_clips.Count > 0 && e.GetPosition(FilmstripWell).Y >= 0)
         {
-            // The masked filmstrip falls outside the slider's hit area. Seek to the nearest trim edge.
-            PlayheadSlider.Focus();
-            PlayheadSlider.Value = track.ValueFromPoint(e.GetPosition(track));
-            e.Handled = true;
+            BeginStripScrub(e);
+            return;
         }
         Dispatcher.BeginInvoke(ShowTimestampBriefly);
     }
@@ -1004,12 +1017,17 @@ public partial class MainWindow : Window
     public void ShowTimestampBriefly()
     {
         if (_isDraggingPlayhead) return;
+        ShowTimestampBubble();
+        if (!_isPlaying) _timestampFadeTimer.Start();
+    }
+
+    private void ShowTimestampBubble()
+    {
         _timestampFadeTimer.Stop();
-        UpdateTimestampBubblePositionAndText();
         PlayheadTimestampBubble.BeginAnimation(OpacityProperty, null);
         PlayheadTimestampBubble.Opacity = 1.0;
         PlayheadTimestampBubble.Visibility = Visibility.Visible;
-        _timestampFadeTimer.Start();
+        UpdateTimestampBubblePositionAndText();
     }
 
     private void FadeOutTimestampBubble()
@@ -1017,7 +1035,7 @@ public partial class MainWindow : Window
         var anim = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(320));
         anim.Completed += (_, _) =>
         {
-            if (!_isDraggingPlayhead && !_timestampFadeTimer.IsEnabled)
+            if (!_isPlaying && !_isDraggingPlayhead && !_timestampFadeTimer.IsEnabled)
             {
                 PlayheadTimestampBubble.Visibility = Visibility.Collapsed;
             }
@@ -1025,15 +1043,13 @@ public partial class MainWindow : Window
         PlayheadTimestampBubble.BeginAnimation(OpacityProperty, anim);
     }
 
-    private void OnPlayheadDragStarted(object sender, DragStartedEventArgs e)
+    private void OnPlayheadDragStarted(object sender, DragStartedEventArgs e) => StartPlayheadDrag();
+
+    private void StartPlayheadDrag()
     {
-        _timestampFadeTimer.Stop();
         _isDraggingPlayhead = true;
         BeginPreviewScrub();
-        UpdateTimestampBubblePositionAndText();
-        PlayheadTimestampBubble.BeginAnimation(OpacityProperty, null);
-        PlayheadTimestampBubble.Opacity = 1.0;
-        PlayheadTimestampBubble.Visibility = Visibility.Visible;
+        ShowTimestampBubble();
     }
 
     private void OnPlayheadDragDelta(object sender, DragDeltaEventArgs e)
@@ -1058,7 +1074,7 @@ public partial class MainWindow : Window
     private void OnPlayheadValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (!_suppressPlayheadClamp && !_updatingPlayheadFromPlayback)
-            SeekPreview(e.NewValue);
+            SeekDisplayTime(e.NewValue);
         if (_isDraggingPlayhead || PlayheadTimestampBubble.Visibility == Visibility.Visible)
             UpdateTimestampBubblePositionAndText();
     }
@@ -1070,10 +1086,9 @@ public partial class MainWindow : Window
     /// </summary>
     public (double MinValue, double MaxValue) GetPlayheadAllowedRange()
     {
-        if (_activeClip != null)
+        if (_clips.Count > 0)
         {
-            double duration = _activeClip.Duration.TotalSeconds;
-            return (_trimStartRatio * duration, _trimEndRatio * duration);
+            return (0, DisplayDuration);
         }
 
         double minTime = Math.Round(_trimStartRatio * SampleDurationSeconds, 1);
@@ -1087,14 +1102,13 @@ public partial class MainWindow : Window
     {
         if (_suppressPlayheadClamp) return;
         var (minV, maxV) = GetPlayheadAllowedRange();
-        double previousPosition = PlayheadSlider.Value;
         _suppressPlayheadClamp = true;
         PlayheadSlider.Minimum = minV;
         PlayheadSlider.Maximum = Math.Max(minV, maxV);
         PlayheadSlider.Value = Math.Clamp(PlayheadSlider.Value, PlayheadSlider.Minimum, PlayheadSlider.Maximum);
         _suppressPlayheadClamp = false;
-        if (PlayheadSlider.Value != previousPosition)
-            SeekPreview(PlayheadSlider.Value);
+        if (_clips.Count > 0)
+            SetPlayheadFromPlayback(_editedPlayhead);
     }
 
     private void HideTimestampBubbleImmediate()
@@ -1108,9 +1122,18 @@ public partial class MainWindow : Window
 
     private void UpdateTimestampBubblePositionAndText()
     {
-        var ts = TimeSpan.FromSeconds(Math.Max(0, PlayheadSlider.Value));
-        PlayheadTimestampText.Text = $"{(int)ts.TotalMinutes:D2}:{ts.Seconds:D2}.{ts.Milliseconds / 100}";
+        PlayheadTimestampText.Text = FormatTimelineTime(_clips.Count == 0 ? PlayheadSlider.Value : _editedPlayhead);
+        PositionTimestampBubble();
+    }
 
+    private static string FormatTimelineTime(double seconds)
+    {
+        var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
+        return $"{(int)ts.TotalMinutes:D2}:{ts.Seconds:D2}.{ts.Milliseconds / 100}";
+    }
+
+    private void PositionTimestampBubble()
+    {
         double width = TimelineHost.ActualWidth;
         if (width <= 0) return;
 
@@ -1124,14 +1147,59 @@ public partial class MainWindow : Window
             ? _playheadThumb.TranslatePoint(new Point(_playheadThumb.ActualWidth / 2.0, 0), TimestampOverlayCanvas).X
             : ratio * width;
 
-        Canvas.SetLeft(PlayheadTimestampBubble, Math.Clamp(centerX - (bubbleWidth / 2.0), 0, Math.Max(0, width - bubbleWidth)));
+        double left = Math.Clamp(centerX - (bubbleWidth / 2.0), 0, Math.Max(0, width - bubbleWidth));
+        if (Canvas.GetLeft(PlayheadTimestampBubble) != left)
+            Canvas.SetLeft(PlayheadTimestampBubble, left);
     }
 
     // -------------------------------------------------------------------
     // Trim Handles
     // -------------------------------------------------------------------
+    private Thumb? _trimDragHandle;
+    private double _trimDragX;
+    private double _trimDragTime;
+
+    private void OnTrimDragStarted(object sender, DragStartedEventArgs e)
+    {
+        _trimDragHandle = (Thumb)sender;
+        _trimDragX = Mouse.GetPosition(TimelineHost).X;
+        if (_selectedClip is { } clip)
+            _trimDragTime = sender == TrimStartHandle ? clip.TrimStart : clip.TrimEnd;
+        TrimTimestampBubble.Visibility = Visibility.Visible;
+        UpdateTrimTimestamp();
+    }
+
+    private void OnTrimDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        _trimDragHandle = null;
+        TrimTimestampBubble.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateTrimTimestamp()
+    {
+        if (_trimDragHandle is not { } handle) return;
+        bool start = handle == TrimStartHandle;
+        double seconds = _selectedClip is { } clip ? (start ? clip.TrimStart : clip.TrimEnd)
+            : (start ? _trimStartRatio : _trimEndRatio) * SampleDurationSeconds;
+        TrimTimestampText.Text = FormatTimelineTime(seconds);
+        TrimTimestampBubble.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double labelWidth = TrimTimestampBubble.DesiredSize.Width;
+        double center = Canvas.GetLeft(handle) + HandleWidth / 2;
+        double viewportLeft = TimelineScrollViewer.HorizontalOffset;
+        double viewportRight = Math.Min(GetTimelineWidth(), viewportLeft + TimelineScrollViewer.ViewportWidth);
+        Canvas.SetLeft(TrimTimestampBubble, Math.Clamp(center - labelWidth / 2,
+            viewportLeft, Math.Max(viewportLeft, viewportRight - labelWidth)));
+        double handleTop = TrimHandlesCanvas.TranslatePoint(new Point(), TimestampOverlayCanvas).Y;
+        Canvas.SetTop(TrimTimestampBubble, Math.Max(0, handleTop - TrimTimestampBubble.DesiredSize.Height - 1));
+    }
+
     private void OnTrimStartDragDelta(object sender, DragDeltaEventArgs e)
     {
+        if (_selectedClip != null)
+        {
+            TrimSelected(true, _trimDragTime + (Mouse.GetPosition(TimelineHost).X - _trimDragX) / _filmstripScale);
+            return;
+        }
         double width = GetTimelineWidth();
         if (width <= HandleWidth) return;
         SetTrimRange(_trimStartRatio + (e.HorizontalChange / Math.Max(1.0, width - HandleWidth)), _trimEndRatio);
@@ -1139,6 +1207,11 @@ public partial class MainWindow : Window
 
     private void OnTrimEndDragDelta(object sender, DragDeltaEventArgs e)
     {
+        if (_selectedClip != null)
+        {
+            TrimSelected(false, _trimDragTime + (Mouse.GetPosition(TimelineHost).X - _trimDragX) / _filmstripScale);
+            return;
+        }
         double width = GetTimelineWidth();
         if (width <= HandleWidth) return;
         SetTrimRange(_trimStartRatio, _trimEndRatio + (e.HorizontalChange / Math.Max(1.0, width - HandleWidth)));
@@ -1146,6 +1219,13 @@ public partial class MainWindow : Window
 
     public void SetTrimRange(double startRatio, double endRatio)
     {
+        if (_selectedClip is { } clip)
+        {
+            double gap = Math.Min(.05, clip.Duration);
+            double start = Math.Clamp(startRatio * clip.Duration, 0, clip.Duration - gap);
+            SaveSelectedTrim(clip, start, Math.Clamp(endRatio * clip.Duration, start + gap, clip.Duration));
+            return;
+        }
         double s = Math.Clamp(startRatio, 0.0, 1.0);
         double e = Math.Clamp(endRatio, 0.0, 1.0);
         if (e - s < MinTrimGapRatio)
@@ -1164,8 +1244,17 @@ public partial class MainWindow : Window
     {
         double width = GetTimelineWidth();
         if (width <= HandleWidth) return;
+        if (_selectedClip is { } selected)
+        {
+            UpdateSelectedTrimVisuals(selected, width);
+            return;
+        }
 
         double usableWidth = width - HandleWidth;
+        TrimMaskCanvas.Clip = null;
+        TrimStartHandle.ClearValue(WidthProperty);
+        TrimEndHandle.ClearValue(WidthProperty);
+        Canvas.SetLeft(TrimMaskLeft, 0);
         double startX = _trimStartRatio * usableWidth;
         double endX = _trimEndRatio * usableWidth;
 
@@ -1190,7 +1279,13 @@ public partial class MainWindow : Window
         double rightMargin = (width - endX) - PlayheadThumbHalf;
         PlayheadSlider.Margin = new Thickness(innerLeft - PlayheadThumbHalf, 18, rightMargin, 0);
 
-        bool isTrimmed = _trimStartRatio > EndpointEpsilon || _trimEndRatio < (1.0 - EndpointEpsilon);
+        UpdateTrimColors(_trimStartRatio > EndpointEpsilon || _trimEndRatio < (1.0 - EndpointEpsilon));
+        ClampPlayheadToTrimBounds();
+        UpdateTrimTimestamp();
+    }
+
+    private void UpdateTrimColors(bool isTrimmed)
+    {
         string stateTag = isTrimmed ? "Active" : "Default";
         TrimStartHandle.Tag = stateTag;
         TrimEndHandle.Tag = stateTag;
@@ -1198,8 +1293,6 @@ public partial class MainWindow : Window
         TrimSelectionOutline.SetResourceReference(
             Border.BorderBrushProperty,
             isTrimmed ? "Brush.TrimActive" : "Brush.TrimDefault");
-
-        ClampPlayheadToTrimBounds();
     }
 
     // -------------------------------------------------------------------
@@ -1209,6 +1302,12 @@ public partial class MainWindow : Window
 
     public void OpenSaveModal()
     {
+        if (_candidate != null)
+        {
+            SetPreviewStatus("Wait for the video to finish opening before saving.");
+            return;
+        }
+        if (_isPlaying) SetPreviewPlaying(false);
         _isClosingSaveModal = false;
         SaveVideoModalOverlay.BeginAnimation(OpacityProperty, null);
         SaveModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
@@ -1223,6 +1322,7 @@ public partial class MainWindow : Window
         SaveVideoModalOverlay.UpdateLayout();
         UpdateSaveQualityIndicator(animate: false);
         UpdateSaveContainerIndicator(animate: false);
+        InspectExportInputs();
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         SaveVideoModalOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
@@ -1232,7 +1332,13 @@ public partial class MainWindow : Window
 
     public void CloseSaveModal(bool animate = true)
     {
+        if (_exportJob != null)
+        {
+            _exportJob.Cancel();
+            return;
+        }
         if (_isClosingSaveModal || SaveVideoModalOverlay.Visibility != Visibility.Visible) return;
+        CancelExportInspection();
         CommitInlineFilenameEdit();
 
         if (!animate)
@@ -1297,6 +1403,7 @@ public partial class MainWindow : Window
         if (_isLoaded && SaveVideoModalOverlay.Visibility == Visibility.Visible)
         {
             UpdateSaveQualityIndicator(animate: true);
+            RefreshExportPlan();
         }
     }
 
@@ -1312,6 +1419,7 @@ public partial class MainWindow : Window
         if (_isLoaded && SaveVideoModalOverlay.Visibility == Visibility.Visible)
         {
             UpdateSaveContainerIndicator(animate: true);
+            RefreshExportPlan();
         }
     }
 
@@ -1399,7 +1507,7 @@ public partial class MainWindow : Window
         while (curr != null)
         {
             if (ReferenceEquals(curr, ancestor)) return true;
-            curr = VisualTreeHelper.GetParent(curr);
+            curr = curr is Visual ? VisualTreeHelper.GetParent(curr) : LogicalTreeHelper.GetParent(curr);
         }
         return false;
     }

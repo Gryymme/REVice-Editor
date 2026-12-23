@@ -13,18 +13,22 @@ public partial class MainWindow
 {
     public Dictionary<string, double> AdjustValues { get; private set; } = AdjustmentFilters.NewValues();
 
-    private sealed record AdjustedFrame(TimelineClip Clip, double Seconds, string Filter, bool Playing, double? DragValue);
+    private sealed record AdjustedFrame(TimelineClip Clip, double Seconds, string Filter, bool Playing, double? DragValue, int DragRevision);
+    private sealed record PausedAdjustmentFrame(TimelineClip Clip, double Seconds, byte[] Bytes);
     private static readonly TimeSpan AdjustSampleInterval = TimeSpan.FromMilliseconds(125);
     private const double PlaybackFrameBudget = .55;
     private const double DragSampleBudget = 18;
     private readonly DispatcherTimer _adjustPreviewTimer = new(DispatcherPriority.Background) { Interval = AdjustSampleInterval };
+    private AdjustedFrame? _desiredAdjustment;
     private AdjustedFrame? _adjustRequest;
     private AdjustedFrame? _displayedAdjustment;
+    private PausedAdjustmentFrame? _pausedAdjustSourceFrame;
     private CancellationTokenSource? _adjustJob;
-    private bool _adjustRefreshPending;
     private long _lastAdjustSample;
+    private bool _adjustDragActive;
     private double? _liveAdjustValue;
     private int _adjustDragDirection;
+    private int _adjustDragRevision;
 
     private void SyncAdjustRuler()
     {
@@ -43,15 +47,34 @@ public partial class MainWindow
         finally { _suppressSliderCallback = suppressed; }
     }
 
+    private void OnAdjustDragStarted()
+    {
+        _adjustDragActive = true;
+        _adjustDragRevision++;
+        _lastAdjustSample = 0;
+        PlayPauseButton.IsEnabled = false;
+        if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
+    }
+
     private void OnAdjustDragPreviewChanged(double? value)
     {
-        if (value is { } next && _liveAdjustValue is { } previous && Math.Abs(next - previous) > .05)
+        if (value == null)
         {
-            int direction = Math.Sign(next - previous);
-            if (_adjustDragDirection != 0 && direction != _adjustDragDirection) CancelAdjustedFrame();
-            _adjustDragDirection = direction;
+            _adjustDragActive = false;
+            _adjustDragDirection = 0;
+            PlayPauseButton.IsEnabled = PopulatedPreviewLayer.Visibility == Visibility.Visible;
         }
-        if (value == null) _adjustDragDirection = 0;
+
+        if (value is { } next && AdjustValues.TryGetValue(SelectedAdjust, out double committed))
+        {
+            double delta = next - (_liveAdjustValue ?? committed);
+            if (Math.Abs(delta) > .05)
+            {
+                int direction = Math.Sign(delta);
+                if (_adjustDragDirection != 0 && direction != _adjustDragDirection) _adjustDragRevision++;
+                _adjustDragDirection = direction;
+            }
+        }
         _liveAdjustValue = value;
         RefreshAdjustedPreview();
     }
@@ -80,46 +103,55 @@ public partial class MainWindow
 
         string? liveName = _liveAdjustValue.HasValue ? SelectedAdjust : null;
         string filter = AdjustmentFilters.Build(AdjustValues, liveName, _liveAdjustValue.GetValueOrDefault());
-        if (filter.Length == 0 || !ExportTools.FfmpegAvailable)
+        double seconds = AdjustedSourceTime(clip);
+        if (_isPlaying || _pausedAdjustSourceFrame is { } cached && (cached.Clip != clip || cached.Seconds != seconds))
+            _pausedAdjustSourceFrame = null;
+        if (_adjustRequest is { } running &&
+            (running.Clip != clip || running.Playing != _isPlaying || !_isPlaying && running.Seconds != seconds))
+            CancelAdjustedFrame();
+
+        if (filter.Length == 0)
         {
-            ClearAdjustedPreview(filter.Length == 0 ? null : "Adjusted preview requires FFmpeg.");
+            _desiredAdjustment = null;
+            _adjustPreviewTimer.Stop();
+            HideAdjustedFrame();
+            SetAdjustedPreviewNotice(null);
+            return;
+        }
+        if (!ExportTools.FfmpegAvailable)
+        {
+            ClearAdjustedPreview("Adjusted preview requires FFmpeg.");
             return;
         }
 
-        bool streaming = _isPlaying || _liveAdjustValue.HasValue;
+        bool streaming = _isPlaying || _adjustDragActive && _liveAdjustValue.HasValue;
         _adjustPreviewTimer.IsEnabled = streaming;
-        double seconds = AdjustedSourceTime(clip);
-        var request = new AdjustedFrame(clip, seconds, filter, _isPlaying, _liveAdjustValue);
+        var request = new AdjustedFrame(clip, seconds, filter, _isPlaying, _liveAdjustValue, _adjustDragRevision);
+        _desiredAdjustment = request;
 
         if (_displayedAdjustment is { } displayed &&
             (displayed.Clip != clip || displayed.Playing != request.Playing ||
              Math.Abs(displayed.Seconds - seconds) > (_isPlaying ? PlaybackFrameBudget : .001)))
             HideAdjustedFrame();
 
-        if (_adjustJob != null)
-        {
-            if (_adjustRequest is { } running &&
-                (running.Clip != clip || running.Playing != request.Playing ||
-                 !_isPlaying && Math.Abs(running.Seconds - seconds) > .001 ||
-                 request.DragValue == null && (running.Filter != filter || running.DragValue.HasValue)))
-                CancelAdjustedFrame();
-            _adjustRefreshPending = _adjustRequest != request;
-            return;
-        }
-        if (request == _displayedAdjustment || streaming && Stopwatch.GetElapsedTime(_lastAdjustSample) < AdjustSampleInterval) return;
+        if (!_isPlaying && _displayedAdjustment is { } visible && visible.Seconds == seconds && visible.Filter == filter)
+            _displayedAdjustment = request;
+
+        if (_adjustJob != null || request == _displayedAdjustment ||
+            streaming && Stopwatch.GetElapsedTime(_lastAdjustSample) < AdjustSampleInterval) return;
 
         _lastAdjustSample = Stopwatch.GetTimestamp();
         _adjustRequest = request;
         var job = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         _adjustJob = job;
-        _ = RenderAdjustedPreviewAsync(request, job);
+        _ = RenderAdjustedPreviewAsync(request, job, _pausedAdjustSourceFrame);
     }
 
     private double AdjustedSourceTime(TimelineClip clip) => _isPlaying && _activeClip != null
         ? Math.Clamp(_activeClip.Position.TotalSeconds, clip.TrimStart, clip.TrimEnd)
         : clip.TrimStart + Math.Clamp(_editedPlayhead - clip.Start, 0, clip.Retained);
 
-    private async Task RenderAdjustedPreviewAsync(AdjustedFrame request, CancellationTokenSource job)
+    private async Task RenderAdjustedPreviewAsync(AdjustedFrame request, CancellationTokenSource job, PausedAdjustmentFrame? sourceFrame)
     {
         BitmapSource? bitmap = null;
         string? errorNotice = null;
@@ -129,12 +161,28 @@ public partial class MainWindow
             bitmap = await Task.Run(async () =>
             {
                 string path = request.Clip.OriginalSource.LocalPath;
-                byte[] bytes = await ExportTools.RenderAdjustedFrameAsync(path, request.Seconds, request.Filter, token).ConfigureAwait(false);
-                if (bytes.Length == 0 && request.Seconds > 0)
-                    bytes = await ExportTools.RenderAdjustedFrameAsync(path, Math.Max(0, request.Seconds - .125), request.Filter, token).ConfigureAwait(false);
+                byte[] bytes;
+                if (request.Playing)
+                {
+                    bytes = await ExportTools.RenderAdjustedFrameAsync(path, request.Seconds, request.Filter, token).ConfigureAwait(false);
+                    if (bytes.Length == 0 && request.Seconds > 0)
+                        bytes = await ExportTools.RenderAdjustedFrameAsync(path, Math.Max(0, request.Seconds - .125), request.Filter, token).ConfigureAwait(false);
+                }
+                else
+                {
+                    sourceFrame ??= new(request.Clip, request.Seconds,
+                        await ExportTools.DecodeAdjustmentSourceFrameAsync(path, request.Seconds, token).ConfigureAwait(false));
+                    bytes = await ExportTools.RenderCachedAdjustedFrameAsync(sourceFrame.Bytes, request.Filter, token).ConfigureAwait(false);
+                    if (bytes.Length == 0 && request.Seconds > 0)
+                    {
+                        sourceFrame = new(request.Clip, request.Seconds,
+                            await ExportTools.DecodeAdjustmentSourceFrameAsync(path, Math.Max(0, request.Seconds - .125), token).ConfigureAwait(false));
+                        bytes = await ExportTools.RenderCachedAdjustedFrameAsync(sourceFrame.Bytes, request.Filter, token).ConfigureAwait(false);
+                    }
+                }
                 if (bytes.Length == 0) throw new InvalidDataException("The source returned no video frame.");
                 using var stream = new MemoryStream(bytes);
-                var frame = new PngBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
                 frame.Freeze();
                 return frame;
             }, token).ConfigureAwait(false);
@@ -150,38 +198,44 @@ public partial class MainWindow
         }
         try
         {
-            await Dispatcher.InvokeAsync(() => FinishAdjustedFrame(request, job, bitmap, errorNotice));
+            await Dispatcher.InvokeAsync(() => FinishAdjustedFrame(request, job, bitmap, sourceFrame, errorNotice));
         }
         catch (OperationCanceledException) when (Dispatcher.HasShutdownStarted) { }
         finally { job.Dispose(); }
     }
 
-    private void FinishAdjustedFrame(AdjustedFrame request, CancellationTokenSource job, BitmapSource? bitmap, string? errorNotice)
+    private void FinishAdjustedFrame(AdjustedFrame request, CancellationTokenSource job, BitmapSource? bitmap,
+        PausedAdjustmentFrame? sourceFrame, string? errorNotice)
     {
         bool current = _adjustRequest == request && _playbackItem == request.Clip && _isPlaying == request.Playing;
+        var desired = _desiredAdjustment;
         _adjustJob = null;
         _adjustRequest = null;
-        bool refresh = _adjustRefreshPending;
-        _adjustRefreshPending = false;
-        if (current && errorNotice != null)
+        if (current && request == desired && errorNotice != null)
         {
             ClearAdjustedPreview(errorNotice);
             return;
         }
 
-        bool matchingDrag = request.DragValue is { } sampled
-            ? _liveAdjustValue is { } latest && Math.Abs(latest - sampled) <= DragSampleBudget
-            : !_liveAdjustValue.HasValue;
         double maxAge = _isPlaying ? PlaybackFrameBudget : .001;
-        if (current && matchingDrag && bitmap != null && !job.IsCancellationRequested &&
+        if (current && bitmap != null && !job.IsCancellationRequested &&
             Math.Abs(AdjustedSourceTime(request.Clip) - request.Seconds) <= maxAge)
         {
-            _displayedAdjustment = request;
-            AdjustedPreviewImage.Source = bitmap;
-            AdjustedPreviewImage.Visibility = Visibility.Visible;
-            SetAdjustedPreviewNotice(null);
+            if (sourceFrame != null) _pausedAdjustSourceFrame = sourceFrame;
+            bool matchesValue = request.DragValue is { } sampled
+                ? desired?.DragValue is { } latest && desired.DragRevision == request.DragRevision && Math.Abs(latest - sampled) <= DragSampleBudget
+                : desired != null && desired.DragValue == null && desired.Filter == request.Filter;
+            if (matchesValue)
+            {
+                _displayedAdjustment = request;
+                AdjustedPreviewImage.Source = bitmap;
+                AdjustedPreviewImage.Visibility = Visibility.Visible;
+                if (!request.Playing && _activeClip != null) _activeClip.View.Opacity = 0;
+                SetAdjustedPreviewNotice(null);
+            }
         }
-        if (refresh) RefreshAdjustedPreview();
+        // A seek can cancel a render and request the same frame and settings again.
+        if (desired != null && (!current || desired != request)) RefreshAdjustedPreview();
     }
 
     private void CancelAdjustedFrame()
@@ -193,7 +247,8 @@ public partial class MainWindow
     private void ClearAdjustedPreview(string? notice = null)
     {
         CancelAdjustedFrame();
-        _adjustRefreshPending = false;
+        _desiredAdjustment = null;
+        _pausedAdjustSourceFrame = null;
         _adjustPreviewTimer.Stop();
         HideAdjustedFrame();
         SetAdjustedPreviewNotice(notice);
@@ -204,6 +259,7 @@ public partial class MainWindow
         _displayedAdjustment = null;
         AdjustedPreviewImage.Visibility = Visibility.Collapsed;
         AdjustedPreviewImage.Source = null;
+        if (_activeClip != null) _activeClip.View.Opacity = 1;
     }
 
     private void SetAdjustedPreviewNotice(string? notice)

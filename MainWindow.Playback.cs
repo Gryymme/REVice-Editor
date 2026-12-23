@@ -428,15 +428,11 @@ public partial class MainWindow
 
     private void TogglePlayback()
     {
-        if (_clips.Count == 0) return;
+        if (_clips.Count == 0 || _adjustDragActive) return;
 
         if (_isPlaying)
         {
-            SetPreviewPlaying(false);
-            if (_activeClip != null && _playbackItem != null)
-                SetPlayheadFromPlayback(_playbackItem.Start + Math.Clamp(_activeClip.Position.TotalSeconds -
-                    _playbackItem.TrimStart, 0, _playbackItem.Retained));
-            RefreshAdjustedPreview();
+            SetPreviewPlaying(false, capturePosition: true);
             return;
         }
 
@@ -446,8 +442,9 @@ public partial class MainWindow
         SetPreviewPlaying(true);
     }
 
-    private void SetPreviewPlaying(bool playing)
+    private void SetPreviewPlaying(bool playing, bool capturePosition = false)
     {
+        if (playing && _adjustDragActive) return;
         _isPlaying = playing;
         PlayPauseButton.IsChecked = playing;
 
@@ -468,6 +465,8 @@ public partial class MainWindow
         {
             _playbackTimer.Stop();
             _activeClip?.Pause();
+            if (capturePosition && _activeClip is { } player && _playbackItem is { } clip)
+                SetPlayheadFromPlayback(clip.Start + Math.Clamp(player.Position.TotalSeconds - clip.TrimStart, 0, clip.Retained));
             if (!_isDraggingPlayhead && !_timestampFadeTimer.IsEnabled)
                 HideTimestampBubbleImmediate();
         }

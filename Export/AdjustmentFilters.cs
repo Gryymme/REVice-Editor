@@ -3,6 +3,8 @@ namespace REViceEditor.Export;
 /// <summary>Builds the same spatial, per-frame filter chain for paused preview and export.</summary>
 internal static class AdjustmentFilters
 {
+    internal const string WorkingFormat = "scale=out_range=limited,format=yuv444p";
+
     internal static readonly string[] Names =
     [
         "EXPOSURE", "HIGHLIGHTS", "SHADOWS", "CONTRAST", "BRIGHTNESS", "BLACK POINT",
@@ -22,7 +24,7 @@ internal static class AdjustmentFilters
         }
 
         if (Names.All(name => Value(name) == 0)) return "";
-        var filters = new List<string> { "scale=out_range=limited", "format=yuv444p" };
+        var filters = new List<string> { WorkingFormat };
 
         // Start in normalized studio luma. Clamp after each operation before feeding the next one.
         const string x = "ld(0)";

@@ -49,7 +49,10 @@ public partial class RulerSlider : UserControl
         new PropertyMetadata("Value ruler slider", OnAccessibleLabelChanged));
 
     public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
+    public event Action? DragStarted;
     public event Action<double?>? DragPreviewChanged;
+
+    internal double DragThreshold { get; set; } = 2.5;
 
     private bool _isDragging;
     private bool _didMoveDuringDrag;
@@ -179,7 +182,7 @@ public partial class RulerSlider : UserControl
     /// <summary>Simulates a smooth in-progress drag position (between ticks) and shows the nearest tick readout.</summary>
     public void SetSmoothDragValue(double continuousValue)
     {
-        _isDragging = true;
+        BeginDrag();
         _liveValue = Math.Clamp(continuousValue, Minimum, Maximum);
         PositionTrackForValue(_liveValue, animate: false);
         UpdateDragReadout(_liveValue);
@@ -218,14 +221,21 @@ public partial class RulerSlider : UserControl
         _dragStartValue = Value;
         _liveValue = Value;
         _didMoveDuringDrag = false;
-        _isDragging = true;
 
         TrackTranslate.BeginAnimation(TranslateTransform.XProperty, null);
         UpdateDragReadout(_liveValue);
         DragValueText.Visibility = Visibility.Visible;
 
-        CaptureMouse();
+        if (CaptureMouse()) BeginDrag();
+        else DragValueText.Visibility = Visibility.Collapsed;
         e.Handled = true;
+    }
+
+    private void BeginDrag()
+    {
+        if (_isDragging) return;
+        _isDragging = true;
+        DragStarted?.Invoke();
     }
 
     private void OnMouseMove(object sender, MouseEventArgs e)
@@ -233,14 +243,15 @@ public partial class RulerSlider : UserControl
         if (!_isDragging) return;
         double currentX = e.GetPosition(this).X;
         double deltaPx = currentX - _dragStartX;
-        if (Math.Abs(deltaPx) > 2.5) _didMoveDuringDrag = true;
+        if (Math.Abs(deltaPx) > DragThreshold) _didMoveDuringDrag = true;
 
         // Smooth continuous movement (including between ticks!)
         double deltaTicks = -deltaPx / Math.Max(1.0, TickSpacing);
+        double previous = _liveValue;
         _liveValue = Math.Clamp(_dragStartValue + (deltaTicks * TickStep), Minimum, Maximum);
         PositionTrackForValue(_liveValue, animate: false);
         UpdateDragReadout(_liveValue);
-        if (_didMoveDuringDrag) DragPreviewChanged?.Invoke(_liveValue);
+        if (_liveValue != previous) DragPreviewChanged?.Invoke(_liveValue);
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
@@ -271,6 +282,16 @@ public partial class RulerSlider : UserControl
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (_isDragging)
+        {
+            if (e.Key == Key.Escape)
+            {
+                CancelDrag();
+                e.Handled = true;
+            }
+            return;
+        }
+
         double step = Math.Max(0.0001, TickStep);
         switch (e.Key)
         {
@@ -295,14 +316,6 @@ public partial class RulerSlider : UserControl
                 SetCurrentValue(ValueProperty, Maximum);
                 PositionTrackForValue(Value, animate: true);
                 e.Handled = true;
-                break;
-            case Key.Escape:
-                if (_isDragging)
-                {
-                    ReleaseMouseCapture();
-                    CancelDrag();
-                    e.Handled = true;
-                }
                 break;
         }
     }

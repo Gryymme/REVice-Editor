@@ -87,25 +87,46 @@ internal static class ExportTools
             return "";
         });
 
+    private const string PreviewScale = "scale=960:540:force_original_aspect_ratio=decrease:reset_sar=1";
+
     internal static Task<byte[]> RenderAdjustedFrameAsync(string path, double seconds, string filter, CancellationToken token) =>
         RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_threads", "2", "-threads", "2", "-protocol_whitelist", "file",
             "-ss", Number(seconds), "-i", path, "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1",
-            "-vf", (filter.Length == 0 ? "" : filter + ",") + "scale=960:540:force_original_aspect_ratio=decrease:reset_sar=1",
+            "-vf", (filter.Length == 0 ? "" : filter + ",") + PreviewScale,
             "-c:v", "png", "-compression_level", "1", "-pix_fmt", "rgb24", "-threads:v", "1",
-            "-f", "image2pipe", "pipe:1"], token, async reader =>
-        {
-            using var buffer = new MemoryStream();
-            await reader.BaseStream.CopyToAsync(buffer).ConfigureAwait(false);
-            return buffer.ToArray();
-        });
+            "-f", "image2pipe", "pipe:1"], token, ReadBytesAsync);
+
+    // v308 stores uncompressed YUV 4:4:4. The MOV wrapper carries dimensions, SAR and color tags.
+    internal static Task<byte[]> DecodeAdjustmentSourceFrameAsync(string path, double seconds, CancellationToken token) =>
+        RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_threads", "2", "-threads", "2", "-protocol_whitelist", "file",
+            "-ss", Number(seconds), "-i", path, "-map", "0:V:0", "-an", "-sn", "-dn", "-frames:v", "1",
+            "-vf", AdjustmentFilters.WorkingFormat, "-c:v", "v308", "-threads:v", "1",
+            "-movflags", "+empty_moov+frag_keyframe+default_base_moof+write_colr", "-f", "mov", "pipe:1"], token, ReadBytesAsync);
+
+    internal static Task<byte[]> RenderCachedAdjustedFrameAsync(byte[] sourceFrame, string filter, CancellationToken token)
+    {
+        // The cached frame already went through WorkingFormat. MOV's colr atom does not carry its range.
+        string graph = "setparams=range=limited,format=yuv444p" + filter[AdjustmentFilters.WorkingFormat.Length..] + "," + PreviewScale;
+        return RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_threads", "2",
+            "-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0", "-frames:v", "1", "-vf", graph,
+            "-c:v", "bmp", "-pix_fmt", "bgr24", "-threads:v", "1", "-f", "image2pipe", "pipe:1"], token, ReadBytesAsync, sourceFrame);
+    }
+
+    private static async Task<byte[]> ReadBytesAsync(StreamReader reader)
+    {
+        using var buffer = new MemoryStream();
+        await reader.BaseStream.CopyToAsync(buffer).ConfigureAwait(false);
+        return buffer.ToArray();
+    }
 
     private static async Task<T> RunOutputAsync<T>(string tool, IEnumerable<string> args, CancellationToken token,
-        Func<StreamReader, Task<T>> readOutput)
+        Func<StreamReader, Task<T>> readOutput, byte[]? input = null)
     {
         token.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(Tool(tool))
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            RedirectStandardInput = input != null
         };
         foreach (string arg in args) info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new IOException($"Could not start {tool}.");
@@ -116,8 +137,16 @@ internal static class ExportTools
             catch (System.ComponentModel.Win32Exception) { }
         });
         var errors = process.StandardError.ReadToEndAsync();
-        T output = await readOutput(process.StandardOutput).ConfigureAwait(false);
+        var output = readOutput(process.StandardOutput);
+        IOException? writeError = null;
+        if (input != null)
+        {
+            using var stdin = process.StandardInput.BaseStream;
+            try { await stdin.WriteAsync(input).ConfigureAwait(false); }
+            catch (IOException error) { writeError = error; }
+        }
 
+        T result = await output.ConfigureAwait(false);
         await process.WaitForExitAsync().ConfigureAwait(false);
         string diagnostic = await errors.ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
@@ -127,7 +156,8 @@ internal static class ExportTools
             if (detail.Length > 650) detail = detail[^650..];
             throw new IOException($"{tool} exited with code {process.ExitCode}. {detail}");
         }
-        return output;
+        if (writeError != null) throw new IOException($"Could not send the frame to {tool}.", writeError);
+        return result;
     }
 
     internal static async Task<SourceInfo> ProbeAsync(string path, CancellationToken token)

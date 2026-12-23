@@ -140,6 +140,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AdjustRulerSlider.DragThreshold = 0;
+        AdjustRulerSlider.DragStarted += OnAdjustDragStarted;
         AdjustRulerSlider.DragPreviewChanged += OnAdjustDragPreviewChanged;
         _adjustPreviewTimer.Tick += (_, _) => RefreshAdjustedPreview();
         _playbackTimer.Tick += OnPlaybackTick;
@@ -536,7 +538,7 @@ public partial class MainWindow : Window
         EmptyStateLayer.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         EmptyTimelineLayer.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
 
-        PlayPauseButton.IsEnabled = !isEmpty;
+        PlayPauseButton.IsEnabled = !isEmpty && !_adjustDragActive;
         CancelButton.IsEnabled = !isEmpty;
         DoneButton.IsEnabled = !isEmpty;
         ZoomInButton.IsEnabled = !isEmpty;
@@ -1066,9 +1068,8 @@ public partial class MainWindow : Window
         double value = Math.Clamp(e.NewValue, AdjustmentFilters.Minimum(SelectedAdjust), 100);
         if (Math.Abs(value - AdjustValues[SelectedAdjust]) <= .001) return;
         RecordCurrentStateForUndo();
-        _liveAdjustValue = null;
         AdjustValues[SelectedAdjust] = value;
-        RefreshAdjustedPreview();
+        if (!_adjustDragActive) RefreshAdjustedPreview();
     }
 
     // -------------------------------------------------------------------

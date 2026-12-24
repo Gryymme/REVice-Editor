@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using REViceEditor.Controls;
+using REViceEditor.Export;
 
 namespace REViceEditor;
 
@@ -14,6 +15,9 @@ public partial class MainWindow
     private sealed class TimelineClip(Uri originalSource)
     {
         public Uri OriginalSource { get; } = originalSource;
+        public CropState Crop { get; set; } = CropState.Default;
+        public int VideoWidth { get; set; }
+        public int VideoHeight { get; set; }
         public double Duration { get; set; }
         public double TrimStart { get; set; }
         public double TrimEnd { get; set; }

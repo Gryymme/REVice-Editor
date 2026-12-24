@@ -8,7 +8,7 @@ namespace REViceEditor.Export;
 
 internal sealed record TrackInfo(int Index, string Kind, string Codec, string Signature, string Tags,
     int Width, int Height, string Rate, int SampleRate, int Channels, string Layout, double Bitrate,
-    string PixelFormat, string Transfer, double Rotation, string Language, string Title)
+    string PixelFormat, string Transfer, double Rotation, string Language, string Title, string SampleAspectRatio = "1:1")
 {
     public double FramesPerSecond => ExportTools.Rate(Rate);
 }
@@ -17,9 +17,9 @@ internal readonly record struct Packet(int Track, double Time, long Size, bool K
 internal sealed record ExportChapter(double Start, double End, string Title);
 internal sealed record SourceInfo(string Path, double Duration, double Start, long Bytes, long LastWriteTicks, TrackInfo[] Tracks, ExportChapter[] Chapters);
 internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool Whole, Packet[]? Packets, string AdjustFilter = "",
-    string Look = FilterLooks.Original, double LookIntensity = 100)
+    string Look = FilterLooks.Original, double LookIntensity = 100, CropState? Crop = null)
 {
-    internal string VideoFilter => FilterLooks.Combine(AdjustFilter, Look, LookIntensity);
+    internal string VideoFilter => FilterLooks.Combine(CropGeometry.Compose(AdjustFilter, Crop), Look, LookIntensity);
     public double Length => Out - In;
     private Dictionary<int, (bool Copy, long Size)>? _trackCuts;
     public IEnumerable<Packet> Retained(int track) => (Packets ?? []).Where(p => p.Track == track &&
@@ -228,7 +228,7 @@ internal static class ExportTools
                 flags, (int)Parse(Read(stream, "width")), (int)Parse(Read(stream, "height")), rate,
                 (int)Parse(Read(stream, "sample_rate")), (int)Parse(Read(stream, "channels")), Read(stream, "channel_layout"),
                 bitrate > 0 ? bitrate : Parse(tagBitrate), Read(stream, "pix_fmt"), Read(stream, "color_transfer"),
-                rotation, language, title);
+                rotation, language, title, Read(stream, "sample_aspect_ratio"));
         }).ToArray();
         double duration = Parse(Read(format, "duration"));
         if (duration <= 0 || !tracks.Any(track => track.Kind == "video"))

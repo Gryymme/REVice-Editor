@@ -13,7 +13,7 @@ public partial class MainWindow
     private const double HistoryPillGap = 10.0;
     private const double HistoryPillSlotWidth = 75.0; // 2*34 + 1 divider + 2 margin + 4 padding
 
-    private sealed record ClipState(TimelineClip Clip, double TrimStart, double TrimEnd);
+    private sealed record ClipState(TimelineClip Clip, double TrimStart, double TrimEnd, REViceEditor.Export.CropState Crop);
 
     private sealed record EditorSnapshot(
         ClipState[] Clips,
@@ -25,8 +25,7 @@ public partial class MainWindow
         string SelectedAdjust,
         Dictionary<string, double> AdjustValues,
         string SelectedFilter,
-        Dictionary<string, double> FilterIntensities,
-        string SelectedCropPreset);
+        Dictionary<string, double> FilterIntensities);
 
     private readonly Stack<EditorSnapshot> _undoStack = new();
     private readonly Stack<EditorSnapshot> _redoStack = new();
@@ -41,7 +40,7 @@ public partial class MainWindow
 
     private EditorSnapshot CaptureSnapshot()
     {
-        var clips = _clips.Select(c => new ClipState(c, c.TrimStart, c.TrimEnd)).ToArray();
+        var clips = _clips.Select(c => new ClipState(c, c.TrimStart, c.TrimEnd, c.Crop)).ToArray();
         int selectedIndex = _selectedClip == null ? -1 : _clips.IndexOf(_selectedClip);
         return new EditorSnapshot(
             clips,
@@ -53,8 +52,7 @@ public partial class MainWindow
             SelectedAdjust,
             new Dictionary<string, double>(AdjustValues),
             SelectedFilter,
-            new Dictionary<string, double>(FilterIntensities, StringComparer.Ordinal),
-            SelectedCropPreset);
+            new Dictionary<string, double>(FilterIntensities, StringComparer.Ordinal));
     }
 
     private static bool SnapshotsEqual(EditorSnapshot a, EditorSnapshot b)
@@ -65,7 +63,6 @@ public partial class MainWindow
             a.IsAudioMuted != b.IsAudioMuted ||
             a.AudioChannelIndex != b.AudioChannelIndex ||
             a.SelectedFilter != b.SelectedFilter ||
-            a.SelectedCropPreset != b.SelectedCropPreset ||
             !ValuesEqual(a.AdjustValues, b.AdjustValues) ||
             a.FilterIntensities.Count != b.FilterIntensities.Count)
             return false;
@@ -74,7 +71,8 @@ public partial class MainWindow
         {
             if (!ReferenceEquals(a.Clips[i].Clip, b.Clips[i].Clip) ||
                 Math.Abs(a.Clips[i].TrimStart - b.Clips[i].TrimStart) > 0.0001 ||
-                Math.Abs(a.Clips[i].TrimEnd - b.Clips[i].TrimEnd) > 0.0001)
+                Math.Abs(a.Clips[i].TrimEnd - b.Clips[i].TrimEnd) > 0.0001 ||
+                a.Clips[i].Crop != b.Clips[i].Crop)
                 return false;
         }
 
@@ -174,6 +172,7 @@ public partial class MainWindow
             CancelCandidate();
             CancelStripScrub();
             CancelAudioChannelPreview();
+            CancelCropGestures();
             if (OnlyFiltersChanged(snapshot, current))
             {
                 AdjustRulerSlider.CancelDrag();
@@ -203,6 +202,7 @@ public partial class MainWindow
             {
                 state.Clip.TrimStart = state.TrimStart;
                 state.Clip.TrimEnd = state.TrimEnd;
+                state.Clip.Crop = state.Crop;
                 _clips.Add(state.Clip);
             }
 
@@ -257,16 +257,8 @@ public partial class MainWindow
             // Restore Filters.
             RestoreFilters(snapshot);
 
-            // Restore Crop preset.
-            SelectedCropPreset = snapshot.SelectedCropPreset;
-            foreach (var child in CropPresetsRow.Children.OfType<RadioButton>())
-            {
-                bool match = string.Equals(child.Tag as string, SelectedCropPreset, StringComparison.Ordinal);
-                child.IsChecked = match;
-                if (match) _selectedCropButton = child;
-            }
             _suppressSliderCallback = false;
-            UpdateCropOverlay(animate: false);
+            SyncCropControls();
 
             if (_clips.Count == 0)
             {

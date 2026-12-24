@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -8,6 +9,8 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using REViceEditor.Controls;
+using REViceEditor.Export;
 
 namespace REViceEditor;
 
@@ -57,23 +60,32 @@ public partial class MainWindow
     // -------------------------------------------------------------------
     public CropToolGroup ActiveCropGroup { get; private set; } = CropToolGroup.Transform;
     public string SelectedCropTransform { get; private set; } = "";
-    public Dictionary<string, double> CropTransformValues { get; } = new(StringComparer.Ordinal)
+    private CropState CurrentCrop => _playbackItem?.Crop ?? CropState.Default;
+    public string SelectedCropPreset => CurrentCrop.Preset;
+    public Dictionary<string, double> CropTransformValues => new(StringComparer.Ordinal)
     {
-        ["STRAIGHTEN"] = 0,
-        ["VERTICAL"] = 0,
-        ["HORIZONTAL"] = 0
+        ["STRAIGHTEN"] = CurrentCrop.Straighten,
+        ["VERTICAL"] = CurrentCrop.Vertical,
+        ["HORIZONTAL"] = CurrentCrop.Horizontal
     };
-    public double StraightenAngle => CropTransformValues["STRAIGHTEN"];
-    public double VerticalAngle => CropTransformValues["VERTICAL"];
-    public double HorizontalAngle => CropTransformValues["HORIZONTAL"];
+    public double StraightenAngle => CurrentCrop.Straighten;
+    public double VerticalAngle => CurrentCrop.Vertical;
+    public double HorizontalAngle => CurrentCrop.Horizontal;
 
     /// <summary>Normalized crop rectangle in [0..1, 0..1] preview-frame coordinates.</summary>
-    public Rect CropRectNormalized { get; private set; } = new(0.06, 0.06, 0.88, 0.88);
+    public Rect CropRectNormalized
+    {
+        get
+        {
+            var rect = _liveCropRegion ?? CurrentCrop.Region;
+            return new Rect(rect.X, rect.Y, rect.Width, rect.Height);
+        }
+    }
 
     /// <summary>Custom values saved from the "Use Custom Values" modal.</summary>
-    public string CustomCropUnit { get; private set; } = "Ratio";
-    public string CustomCropWidthText { get; private set; } = "";
-    public string CustomCropHeightText { get; private set; } = "";
+    public string CustomCropUnit => CurrentCrop.Unit;
+    public string CustomCropWidthText => CurrentCrop.CustomWidth;
+    public string CustomCropHeightText => CurrentCrop.CustomHeight;
     public bool IsCustomCropModalOpen => CustomCropModalOverlay.Visibility == Visibility.Visible;
 
     public event Action<string, double>? CropTransformValueChanged;
@@ -86,7 +98,17 @@ public partial class MainWindow
     private bool _isHoveringGroupSwitch;
     private string? _hoveredGroupSwitchLabel;
     private bool _suppressCropRulerCallback;
-    private Rect _cropDragStartRect;
+    private bool _syncingCropControls;
+    private TimelineClip? _cropUiClip;
+    private TimelineClip? _customCropClip;
+    private Thumb? _cropDragThumb;
+    private bool _cropRulerDragging;
+    private bool _showCropPlaybackFrame;
+    private CropPreviewEffect? _cropPreviewEffect;
+    private (CropState Crop, Size Surface, double Aspect)? _displayCrop;
+    private double? _liveCropAngle;
+    private CropRegion? _liveCropRegion;
+    private CropRegion _cropDragStartRect;
     private Point _cropDragStartPoint;
     private string? _activeCropDragHandle;
 
@@ -97,6 +119,20 @@ public partial class MainWindow
     {
         BuildCropTransformButtons();
         BuildCropPresets();
+        CropRulerSlider.DragThreshold = 0;
+        CropRulerSlider.DragStarted += BeginCropRulerDrag;
+        CropRulerSlider.DragPreviewChanged += PreviewCropRulerDrag;
+        CustomCropUnitsCombo.SelectionChanged += (_, _) => ValidateCustomCropInputs();
+        foreach (TextBox box in new[] { CustomCropWidthTextBox, CustomCropHeightTextBox })
+        {
+            box.TextChanged += (_, _) => ValidateCustomCropInputs();
+            box.PreviewTextInput += (_, e) => e.Handled = !AcceptCustomCropText(box, e.Text);
+            DataObject.AddPastingHandler(box, (_, e) =>
+            {
+                if (e.DataObject.GetData(DataFormats.UnicodeText) is not string text || !AcceptCustomCropText(box, text))
+                    e.CancelCommand();
+            });
+        }
         ApplyCropGroupVisuals(animate: false);
         UpdateCropLabelDisplay();
         UpdatePreviewCropOverlayVisibility();
@@ -155,12 +191,13 @@ public partial class MainWindow
             };
             AutomationProperties.SetName(btn, accessibleName);
             btn.Checked += OnCropPresetChecked;
+            btn.Click += (_, _) => ResumeCropCanvas();
             if (string.Equals(name, "CUSTOM", StringComparison.Ordinal))
             {
                 // Allow re-clicking CUSTOM to reopen the modal.
                 btn.Click += OnCustomCropPresetClick;
             }
-            if (btn.IsChecked == true) _selectedCropButton = btn;
+            if (name == "ORIGINAL") btn.Click += (_, _) => ApplyCropPreset("ORIGINAL");
             CropPresetsRow.Children.Add(btn);
         }
 
@@ -477,12 +514,16 @@ public partial class MainWindow
     public void SetCropToolGroup(CropToolGroup group, bool animate)
     {
         if (ActiveCropGroup == group) return;
+        CancelCropGestures();
         ActiveCropGroup = group;
+        _showCropPlaybackFrame = false;
+        if (group == CropToolGroup.AspectRatio && _isPlaying) SetPreviewPlaying(false, capturePosition: true);
         _isHoveringGroupSwitch = false;
         _hoveredGroupSwitchLabel = null;
         ApplyCropGroupVisuals(animate);
         UpdateCropLabelDisplay();
         UpdatePreviewCropOverlayVisibility();
+        RefreshAdjustedPreview();
     }
 
     private void ApplyCropGroupVisuals(bool animate)
@@ -493,6 +534,7 @@ public partial class MainWindow
 
         bool showRuler = isTransform && !string.IsNullOrEmpty(SelectedCropTransform);
         CropRulerSlider.IsHitTestVisible = showRuler;
+        CropRulerSlider.IsEnabled = showRuler;
         if (showRuler)
             SyncCropRuler();
 
@@ -561,6 +603,7 @@ public partial class MainWindow
         SelectedCropTransform = name;
         SyncCropRuler();
         CropRulerSlider.IsHitTestVisible = true;
+        CropRulerSlider.IsEnabled = true;
         UpdateCropLabelDisplay();
 
         if (wasHidden)
@@ -592,7 +635,7 @@ public partial class MainWindow
             CropRulerSlider.Maximum = def.Max;
             CropRulerSlider.TickStep = 1;
             CropRulerSlider.MajorEveryTicks = def.MajorEvery;
-            CropRulerSlider.Value = CropTransformValues.GetValueOrDefault(def.Name);
+            CropRulerSlider.Value = CurrentCrop.Angle(def.Name);
         }
         finally
         {
@@ -606,7 +649,8 @@ public partial class MainWindow
         var def = CropTransformDefs.FirstOrDefault(d => string.Equals(d.Name, SelectedCropTransform, StringComparison.Ordinal));
         if (string.IsNullOrEmpty(def.Name)) return;
         double clamped = Math.Clamp(e.NewValue, def.Min, def.Max);
-        CropTransformValues[SelectedCropTransform] = clamped;
+        if (clamped == CurrentCrop.Angle(SelectedCropTransform)) return;
+        CommitCrop(CurrentCrop.WithAngle(SelectedCropTransform, clamped), syncControls: false);
         CropTransformValueChanged?.Invoke(SelectedCropTransform, clamped);
     }
 
@@ -618,85 +662,194 @@ public partial class MainWindow
         e.Handled = true;
     }
 
+    private bool ShowCropCanvas => _activeVisiblePanelIndex == 4 &&
+        ActiveCropGroup == CropToolGroup.AspectRatio && !_isPlaying && !_showCropPlaybackFrame;
+
+    private void ResumeCropCanvas()
+    {
+        if (_isPlaying || !_showCropPlaybackFrame) return;
+        _showCropPlaybackFrame = false;
+        UpdatePreviewCropOverlayVisibility();
+        UpdateCropPreviewEffect();
+    }
+
+    private Rect CropSurfaceBounds() =>
+        UniformImageBounds(PreviewMediaHost.ActualWidth, PreviewMediaHost.ActualHeight, SourceCropAspect);
+
+    private Rect CropOutputBounds(CropRegion region)
+    {
+        var input = CropSurfaceBounds();
+        var output = UniformImageBounds(input.Width, input.Height, SourceCropAspect * region.Width / region.Height);
+        output.Offset(input.X, input.Y);
+        return output;
+    }
+
+    private void OnCropPreviewSurfaceSizeChanged(object sender, SizeChangedEventArgs e) => UpdateCropPreviewEffect();
+
+    private void UpdateCropPreviewEffect()
+    {
+        var crop = _liveCropAngle is { } angle ? CurrentCrop.WithAngle(SelectedCropTransform, angle) : CurrentCrop;
+        if (ShowCropCanvas) crop = crop with { Region = CropRegion.Full };
+        if (_activeClip == null || !crop.IsEdited)
+        {
+            PreviewMediaHost.Effect = null;
+            _displayCrop = null;
+            return;
+        }
+
+        var surface = PreviewMediaHost.RenderSize;
+        if (surface.Width <= 0 || surface.Height <= 0) return;
+        double aspect = SourceCropAspect;
+        var presentation = (crop, surface, aspect);
+        if (_displayCrop == presentation) return;
+
+        Rect Normalize(Rect r) => new(r.X / surface.Width, r.Y / surface.Height,
+            r.Width / surface.Width, r.Height / surface.Height);
+        _cropPreviewEffect ??= new CropPreviewEffect();
+        _cropPreviewEffect.SetGeometry(crop, aspect, Normalize(CropSurfaceBounds()), Normalize(CropOutputBounds(crop.Region)));
+        PreviewMediaHost.Effect = _cropPreviewEffect;
+        _displayCrop = presentation;
+    }
+
+    private void OnCropPanelChanged(bool entering)
+    {
+        if (entering) SetCropToolGroup(CropToolGroup.Transform, animate: false);
+        else
+        {
+            CancelCropGestures();
+            CloseCustomCropModal(animate: false);
+        }
+        UpdatePreviewCropOverlayVisibility();
+    }
+
+    private void SyncCropClip()
+    {
+        if (_cropUiClip == _playbackItem) return;
+        _cropUiClip = _playbackItem;
+        CancelCropGestures();
+        CloseCustomCropModal(animate: false);
+        SyncCropControls();
+    }
+
+    private void SyncCropControls()
+    {
+        _syncingCropControls = true;
+        try
+        {
+            foreach (var button in CropPresetsRow.Children.OfType<RadioButton>())
+                button.IsChecked = Equals(button.Tag, SelectedCropPreset);
+            SyncCropRuler();
+            UpdateCropLabelDisplay();
+            UpdatePreviewCropOverlayVisibility();
+        }
+        finally { _syncingCropControls = false; }
+    }
+
+    private bool CanEditCrop => _activeClip != null && _playbackItem != null;
+
+    private void CommitCrop(CropState crop, bool syncControls = true)
+    {
+        if (!CanEditCrop || _playbackItem is not { } clip || clip.Crop == crop) return;
+        if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
+        RecordCurrentStateForUndo();
+        clip.Crop = crop;
+        if (syncControls) SyncCropControls();
+        if (!_cropRulerDragging) RefreshAdjustedPreview();
+    }
+
+    private void BeginCropEdit()
+    {
+        _adjustDragActive = true;
+        PlayPauseButton.IsEnabled = false;
+        if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
+    }
+
+    private void FinishCropEdit()
+    {
+        _adjustDragActive = false;
+        PlayPauseButton.IsEnabled = HasTimelineClips;
+        RefreshAdjustedPreview();
+    }
+
+    private void BeginCropRulerDrag()
+    {
+        if (!CanEditCrop) return;
+        _cropRulerDragging = true;
+        BeginCropEdit();
+    }
+
+    private void PreviewCropRulerDrag(double? value)
+    {
+        if (!_cropRulerDragging) return;
+        _liveCropAngle = value;
+        if (value.HasValue) UpdateCropPreviewEffect();
+        else
+        {
+            _cropRulerDragging = false;
+            FinishCropEdit();
+        }
+    }
+
+    private void CancelCropGestures()
+    {
+        _cropDragThumb?.CancelDrag();
+        CropRulerSlider.CancelDrag();
+    }
+
+    private double SourceCropAspect => _playbackItem is { VideoWidth: > 0, VideoHeight: > 0 } clip
+        ? (double)clip.VideoWidth / clip.VideoHeight : 1;
+
     private void OnCropPresetChecked(object sender, RoutedEventArgs e)
     {
-        if (sender is not RadioButton rb || rb.Tag is not string name) return;
-        if (_isLoaded && !_restoringHistory && !string.Equals(SelectedCropPreset, name, StringComparison.Ordinal))
-            RecordCurrentStateForUndo();
-        SelectedCropPreset = name;
-        _selectedCropButton = rb;
-        if (_isLoaded)
+        if (_syncingCropControls || _restoringHistory || sender is not RadioButton { Tag: string name }) return;
+        if (!CanEditCrop || name == "CUSTOM")
         {
-            UpdateCropLabelDisplay();
-            ApplyPresetToPreviewCropRect(name);
-            UpdatePreviewCropOverlayVisibility();
-            CropPresetSelected?.Invoke(name);
+            SyncCropControls();
+            if (CanEditCrop && name == "CUSTOM") OpenCustomCropModal();
+            return;
         }
+
+        ApplyCropPreset(name);
+        ResumeCropCanvas();
+    }
+
+    private void ApplyCropPreset(string name)
+    {
+        if (!CanEditCrop) return;
+        double? ratio = name == "ORIGINAL" ? SourceCropAspect : CropDefs.First(def => def.Name == name).Ratio;
+        CropRegion rect = ratio.HasValue ? CropRegion.Fit(ratio.Value / SourceCropAspect) : CurrentCrop.Region;
+        var crop = CurrentCrop with { Preset = name, Ratio = ratio, Region = rect };
+        if (crop == CurrentCrop) return;
+        CommitCrop(crop);
+        CropPresetSelected?.Invoke(name);
+        CropRectChanged?.Invoke(CropRectNormalized);
     }
 
     private void OnCustomCropPresetClick(object sender, RoutedEventArgs e)
     {
-        if (_isLoaded && !_restoringHistory)
-            OpenCustomCropModal();
+        if (CanEditCrop && !IsCustomCropModalOpen) OpenCustomCropModal();
     }
 
     private void OnCropScrollChanged(object sender, ScrollChangedEventArgs e) { }
     private void OnCropLayoutChanged(object sender, SizeChangedEventArgs e) { }
 
-    public void UpdateCropOverlay(bool animate)
-    {
-        UpdatePreviewCropOverlay();
-    }
+    public void UpdateCropOverlay(bool animate) => UpdatePreviewCropOverlay();
 
-    // -------------------------------------------------------------------
-    // Preview Crop Rectangle Overlay (Apple Photos–style, paused preview)
-    // -------------------------------------------------------------------
     public void UpdatePreviewCropOverlayVisibility()
     {
         if (CropPreviewOverlay == null) return;
-        bool onCropTab = _activeVisiblePanelIndex == 4 || _selectedSegmentIndex == 4;
-        bool shouldShow = onCropTab && ActiveCropGroup == CropToolGroup.AspectRatio && !_isPlaying && HasTimelineClips;
-        CropPreviewOverlay.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
-        if (shouldShow)
-            UpdatePreviewCropOverlay();
+        bool show = ShowCropCanvas && CanEditCrop;
+        CropPreviewOverlay.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) UpdatePreviewCropOverlay();
     }
 
-    private void ApplyPresetToPreviewCropRect(string presetName)
+    private Rect CropImageBounds() => UniformImageBounds(CropPreviewOverlay.ActualWidth, CropPreviewOverlay.ActualHeight, SourceCropAspect);
+
+    private static Rect UniformImageBounds(double width, double height, double aspect)
     {
-        var def = CropDefs.FirstOrDefault(d => string.Equals(d.Name, presetName, StringComparison.Ordinal));
-        if (def.Ratio is not { } targetRatio || targetRatio <= 0)
-        {
-            if (presetName is "FREE" or "ORIGINAL")
-            {
-                CropRectNormalized = new Rect(0.06, 0.06, 0.88, 0.88);
-                UpdatePreviewCropOverlay();
-            }
-            return;
-        }
-
-        double hostW = PreviewMediaHost.ActualWidth;
-        double hostH = PreviewMediaHost.ActualHeight;
-        double hostAspect = (hostW > 1 && hostH > 1) ? hostW / hostH : 16.0 / 9.0;
-
-        double w, h;
-        if (targetRatio >= hostAspect)
-        {
-            w = 0.9;
-            h = w * (hostAspect / targetRatio);
-        }
-        else
-        {
-            h = 0.9;
-            w = h * (targetRatio / hostAspect);
-        }
-
-        w = Math.Clamp(w, 0.1, 0.96);
-        h = Math.Clamp(h, 0.1, 0.96);
-        double x = (1.0 - w) / 2.0;
-        double y = (1.0 - h) / 2.0;
-        CropRectNormalized = new Rect(x, y, w, h);
-        UpdatePreviewCropOverlay();
-        CropRectChanged?.Invoke(CropRectNormalized);
+        double imageWidth = Math.Min(width, height * aspect);
+        double imageHeight = Math.Min(height, width / aspect);
+        return new Rect((width - imageWidth) / 2, (height - imageHeight) / 2, imageWidth, imageHeight);
     }
 
     public void UpdatePreviewCropOverlay()
@@ -706,20 +859,12 @@ public partial class MainWindow
         double h = CropPreviewOverlay.ActualHeight;
         if (w <= 1 || h <= 1) return;
 
-        double left = Math.Clamp(CropRectNormalized.Left, 0, 0.95) * w;
-        double top = Math.Clamp(CropRectNormalized.Top, 0, 0.95) * h;
-        double rectW = Math.Clamp(CropRectNormalized.Width, 0.05, 1.0) * w;
-        double rectH = Math.Clamp(CropRectNormalized.Height, 0.05, 1.0) * h;
-        if (left + rectW > w) rectW = Math.Max(1, w - left);
-        if (top + rectH > h) rectH = Math.Max(1, h - top);
-
-        var cropRect = new Rect(left, top, rectW, rectH);
-
-        // Dimmed outside shading using exclude geometry (zero seam lines)
-        CropShadePath.Data = new CombinedGeometry(
-            GeometryCombineMode.Exclude,
-            new RectangleGeometry(new Rect(0, 0, w, h)),
-            new RectangleGeometry(cropRect));
+        var image = CropImageBounds();
+        var rect = CropRectNormalized;
+        double left = image.X + rect.X * image.Width, top = image.Y + rect.Y * image.Height;
+        double rectW = rect.Width * image.Width, rectH = rect.Height * image.Height;
+        CropShadePath.Data = new CombinedGeometry(GeometryCombineMode.Exclude,
+            new RectangleGeometry(image), new RectangleGeometry(new Rect(left, top, rectW, rectH)));
 
         Canvas.SetLeft(CropFrameBorder, left);
         Canvas.SetTop(CropFrameBorder, top);
@@ -743,90 +888,58 @@ public partial class MainWindow
         // Position 4 midpoint edge grips centered on each edge
         const double hGripW = 28, hGripH = 12;
         const double vGripW = 12, vGripH = 28;
-        Canvas.SetLeft(CropHandleTop, Math.Clamp(left + (rectW - hGripW) / 2.0, 0, Math.Max(0, w - hGripW)));
-        Canvas.SetTop(CropHandleTop, Math.Clamp(top - hGripH / 2.0, 0, Math.Max(0, h - hGripH)));
+        Canvas.SetLeft(CropHandleTop, left + (rectW - hGripW) / 2);
+        Canvas.SetTop(CropHandleTop, top - hGripH / 2);
 
-        Canvas.SetLeft(CropHandleBottom, Math.Clamp(left + (rectW - hGripW) / 2.0, 0, Math.Max(0, w - hGripW)));
-        Canvas.SetTop(CropHandleBottom, Math.Clamp(top + rectH - hGripH / 2.0, 0, Math.Max(0, h - hGripH)));
+        Canvas.SetLeft(CropHandleBottom, left + (rectW - hGripW) / 2);
+        Canvas.SetTop(CropHandleBottom, top + rectH - hGripH / 2);
 
-        Canvas.SetLeft(CropHandleLeft, Math.Clamp(left - vGripW / 2.0, 0, Math.Max(0, w - vGripW)));
-        Canvas.SetTop(CropHandleLeft, Math.Clamp(top + (rectH - vGripH) / 2.0, 0, Math.Max(0, h - vGripH)));
+        Canvas.SetLeft(CropHandleLeft, left - vGripW / 2);
+        Canvas.SetTop(CropHandleLeft, top + (rectH - vGripH) / 2);
 
-        Canvas.SetLeft(CropHandleRight, Math.Clamp(left + rectW - vGripW / 2.0, 0, Math.Max(0, w - vGripW)));
-        Canvas.SetTop(CropHandleRight, Math.Clamp(top + (rectH - vGripH) / 2.0, 0, Math.Max(0, h - vGripH)));
+        Canvas.SetLeft(CropHandleRight, left + rectW - vGripW / 2);
+        Canvas.SetTop(CropHandleRight, top + (rectH - vGripH) / 2);
+    }
+
+    private Point CropPointer()
+    {
+        Rect bounds = CropImageBounds();
+        Point point = Mouse.GetPosition(CropPreviewOverlay);
+        return new Point((point.X - bounds.X) / Math.Max(1, bounds.Width),
+            (point.Y - bounds.Y) / Math.Max(1, bounds.Height));
     }
 
     private void OnCropHandleDragStarted(object sender, DragStartedEventArgs e)
     {
-        _activeCropDragHandle = (sender as FrameworkElement)?.Tag as string;
-        _cropDragStartRect = CropRectNormalized;
-        _cropDragStartPoint = Mouse.GetPosition(CropPreviewOverlay);
+        if (!CanEditCrop || sender is not Thumb { Tag: string tag } thumb) return;
+        _cropDragThumb = thumb;
+        _activeCropDragHandle = tag;
+        _cropDragStartRect = CurrentCrop.Region;
+        _cropDragStartPoint = CropPointer();
+        BeginCropEdit();
     }
 
     private void OnCropHandleDragDelta(object sender, DragDeltaEventArgs e)
     {
-        double w = CropPreviewOverlay.ActualWidth;
-        double h = CropPreviewOverlay.ActualHeight;
-        if (w <= 1 || h <= 1 || _activeCropDragHandle == null) return;
-
-        Point cur = Mouse.GetPosition(CropPreviewOverlay);
-        double dx = (cur.X - _cropDragStartPoint.X) / w;
-        double dy = (cur.Y - _cropDragStartPoint.Y) / h;
-
-        double left = _cropDragStartRect.Left;
-        double top = _cropDragStartRect.Top;
-        double right = _cropDragStartRect.Right;
-        double bottom = _cropDragStartRect.Bottom;
-        const double minSize = 0.1;
-
-        switch (_activeCropDragHandle)
-        {
-            case "TL":
-                left = Math.Clamp(left + dx, 0, right - minSize);
-                top = Math.Clamp(top + dy, 0, bottom - minSize);
-                break;
-            case "TR":
-                right = Math.Clamp(right + dx, left + minSize, 1);
-                top = Math.Clamp(top + dy, 0, bottom - minSize);
-                break;
-            case "BL":
-                left = Math.Clamp(left + dx, 0, right - minSize);
-                bottom = Math.Clamp(bottom + dy, top + minSize, 1);
-                break;
-            case "BR":
-                right = Math.Clamp(right + dx, left + minSize, 1);
-                bottom = Math.Clamp(bottom + dy, top + minSize, 1);
-                break;
-            case "T":
-                top = Math.Clamp(top + dy, 0, bottom - minSize);
-                break;
-            case "B":
-                bottom = Math.Clamp(bottom + dy, top + minSize, 1);
-                break;
-            case "L":
-                left = Math.Clamp(left + dx, 0, right - minSize);
-                break;
-            case "R":
-                right = Math.Clamp(right + dx, left + minSize, 1);
-                break;
-            case "MOVE":
-                double cw = right - left;
-                double ch = bottom - top;
-                left = Math.Clamp(left + dx, 0, 1 - cw);
-                top = Math.Clamp(top + dy, 0, 1 - ch);
-                right = left + cw;
-                bottom = top + ch;
-                break;
-        }
-
-        CropRectNormalized = new Rect(left, top, right - left, bottom - top);
+        if (_activeCropDragHandle is not { } handle || _playbackItem is not { } clip) return;
+        Vector delta = CropPointer() - _cropDragStartPoint;
+        _liveCropRegion = _cropDragStartRect.Drag(handle, delta.X, delta.Y, clip.Crop.Ratio / SourceCropAspect,
+            2.0 / Math.Max(1, clip.VideoWidth), 2.0 / Math.Max(1, clip.VideoHeight));
         UpdatePreviewCropOverlay();
         CropRectChanged?.Invoke(CropRectNormalized);
     }
 
     private void OnCropHandleDragCompleted(object sender, DragCompletedEventArgs e)
     {
+        if (_cropDragThumb == null) return;
+        _cropDragThumb = null;
         _activeCropDragHandle = null;
+        var rect = _liveCropRegion;
+        _liveCropRegion = null;
+        if (!e.Canceled && rect is { } region) CommitCrop(CurrentCrop with { Region = region });
+        UpdatePreviewCropOverlay();
+        CropRectChanged?.Invoke(CropRectNormalized);
+        FinishCropEdit();
     }
 
     private void OnPreviewCropOverlaySizeChanged(object sender, SizeChangedEventArgs e)
@@ -839,13 +952,16 @@ public partial class MainWindow
     // -------------------------------------------------------------------
     public void OpenCustomCropModal()
     {
-        if (_isPlaying) SetPreviewPlaying(false);
+        if (!CanEditCrop || IsCustomCropModalOpen) return;
+        if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
         _isClosingCustomCropModal = false;
+        _customCropClip = _playbackItem;
 
         int unitIdx = Array.FindIndex(CustomCropUnits, u => string.Equals(u, CustomCropUnit, StringComparison.OrdinalIgnoreCase));
         CustomCropUnitsCombo.SelectedIndex = unitIdx >= 0 ? unitIdx : 0;
         CustomCropWidthTextBox.Text = CustomCropWidthText;
         CustomCropHeightTextBox.Text = CustomCropHeightText;
+        ValidateCustomCropInputs();
 
         CustomCropModalOverlay.BeginAnimation(OpacityProperty, null);
         CustomCropModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
@@ -865,6 +981,7 @@ public partial class MainWindow
     public void CloseCustomCropModal(bool animate = true, bool canceled = true)
     {
         if (_isClosingCustomCropModal || CustomCropModalOverlay.Visibility != Visibility.Visible) return;
+        _customCropClip = null;
         if (canceled) CustomCropValuesCanceled?.Invoke();
 
         if (!animate)
@@ -915,13 +1032,65 @@ public partial class MainWindow
     private void OnCustomCropSaveClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        string unit = (CustomCropUnitsCombo.SelectedItem as ComboBoxItem)?.Content as string ?? "Ratio";
+        if (_customCropClip == null || _customCropClip != _playbackItem || !TryReadCustomCrop(out var rect, out double ratio)) return;
+        string unit = PendingCustomCropUnit;
         string width = CustomCropWidthTextBox.Text.Trim();
         string height = CustomCropHeightTextBox.Text.Trim();
-        CustomCropUnit = unit;
-        CustomCropWidthText = width;
-        CustomCropHeightText = height;
+        CommitCrop(CurrentCrop with { Preset = "CUSTOM", Region = rect, Ratio = ratio,
+            Unit = unit, CustomWidth = width, CustomHeight = height });
+        CropPresetSelected?.Invoke("CUSTOM");
+        CropRectChanged?.Invoke(CropRectNormalized);
         CustomCropValuesSaved?.Invoke(new CropCustomValues(unit, width, height));
         CloseCustomCropModal(animate: true, canceled: false);
+    }
+
+    private string PendingCustomCropUnit => (CustomCropUnitsCombo.SelectedItem as ComboBoxItem)?.Content as string ?? "Ratio";
+
+    private bool AcceptCustomCropText(TextBox box, string text)
+    {
+        string next = box.Text.Remove(box.SelectionStart, box.SelectionLength).Insert(box.SelectionStart, text).Trim();
+        if (PendingCustomCropUnit == "Pixels") return next.All(char.IsAsciiDigit);
+        string separator = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator;
+        return next.Length == 0 || next == "." || next == separator || TryParseCropNumber(next, out _);
+    }
+
+    private static bool TryParseCropNumber(string text, out double value)
+    {
+        const NumberStyles style = NumberStyles.AllowDecimalPoint;
+        return (double.TryParse(text.Trim(), style, CultureInfo.CurrentCulture, out value) ||
+            double.TryParse(text.Trim(), style, CultureInfo.InvariantCulture, out value)) && double.IsFinite(value);
+    }
+
+    private bool TryReadCustomCrop(out CropRegion rect, out double ratio)
+    {
+        rect = default;
+        ratio = 0;
+        if (_playbackItem is not { VideoWidth: > 0, VideoHeight: > 0 } clip ||
+            !TryParseCropNumber(CustomCropWidthTextBox.Text, out double width) || width <= 0 ||
+            !TryParseCropNumber(CustomCropHeightTextBox.Text, out double height) || height <= 0) return false;
+        ratio = width / height;
+        if (!double.IsFinite(ratio) || ratio <= 0) return false;
+        if (PendingCustomCropUnit == "Pixels")
+        {
+            if (!CustomCropWidthTextBox.Text.Trim().All(char.IsAsciiDigit) ||
+                !CustomCropHeightTextBox.Text.Trim().All(char.IsAsciiDigit) ||
+                width > clip.VideoWidth || height > clip.VideoHeight) return false;
+            double w = width / clip.VideoWidth, h = height / clip.VideoHeight;
+            rect = new((1 - w) / 2, (1 - h) / 2, w, h);
+            return true;
+        }
+        rect = CropRegion.Fit(ratio / SourceCropAspect);
+        return rect.Width * clip.VideoWidth >= 1 && rect.Height * clip.VideoHeight >= 1;
+    }
+
+    private void ValidateCustomCropInputs()
+    {
+        CustomCropSaveButton.IsEnabled = TryReadCustomCrop(out _, out _);
+        CustomCropUnitHint.Text = PendingCustomCropUnit switch
+        {
+            "Pixels" when _playbackItem is { } clip => $"Enter whole numbers up to {clip.VideoWidth} × {clip.VideoHeight}.",
+            "Inches" or "Centimeters" => "These values set proportions. Video has no assumed pixel density.",
+            _ => "Width and height set the proportions of the crop."
+        };
     }
 }

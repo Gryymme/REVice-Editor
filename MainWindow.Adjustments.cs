@@ -99,6 +99,8 @@ public partial class MainWindow
     private void RefreshAdjustedPreview()
     {
         UpdateFilterPreviewEffect();
+        SyncCropClip();
+        UpdateCropPreviewEffect();
         if (_playbackItem is not { } clip || _activeClip == null)
         {
             ClearAdjustedPreview();
@@ -234,7 +236,8 @@ public partial class MainWindow
                 _displayedAdjustment = request;
                 AdjustedPreviewImage.Source = bitmap;
                 AdjustedPreviewImage.Visibility = Visibility.Visible;
-                if (!request.Playing && _activeClip != null) _activeClip.View.Opacity = 0;
+                if (_activeClip != null && !request.Playing)
+                    _activeClip.View.Opacity = 0;
                 SetAdjustedPreviewNotice(null);
             }
         }

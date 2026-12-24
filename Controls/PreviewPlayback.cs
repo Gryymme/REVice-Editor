@@ -39,6 +39,8 @@ internal sealed class PreviewPlayback : IDisposable
     public event Action<PreviewPlayback>? Ended;
 
     public FrameworkElement View => _media;
+    public int VideoWidth => _media.NaturalVideoWidth;
+    public int VideoHeight => _media.NaturalVideoHeight;
     /// <summary>The selected file for source reads and future export.</summary>
     public Uri OriginalSource { get; }
     public bool UsesCompatibleAudio => _compatiblePreview != null;

@@ -64,14 +64,12 @@ public partial class MainWindow : Window
     private HwndSource? _hwndSource;
     private string _saveBaseFileName = "Sample Video";
     private Thumb? _playheadThumb;
-    private RadioButton? _selectedCropButton;
     private readonly DispatcherTimer _timestampFadeTimer = new() { Interval = TimeSpan.FromMilliseconds(850) };
 
     // Public state properties for Codex handoff & automated checks
     public Dictionary<string, double> FilterIntensities { get; } = new();
     public string SelectedAdjust { get; private set; } = "";
     public string SelectedFilter { get; private set; } = FilterLooks.Original;
-    public string SelectedCropPreset { get; private set; } = "FREE";
     public bool IsAudioMuted => _isMuted;
     public double AudioVolume => AudioVolumeSlider.Value;
     public double TimelineZoom => _timelineZoom;
@@ -332,6 +330,12 @@ public partial class MainWindow : Window
             if (IsInitialVideoLoading)
             {
                 ClearTimeline();
+                e.Handled = true;
+                return;
+            }
+            if (_cropDragThumb != null)
+            {
+                CancelCropGestures();
                 e.Handled = true;
                 return;
             }
@@ -714,6 +718,7 @@ public partial class MainWindow : Window
             return;
         }
         bool filtersToggled = (targetIndex == 3) != (_activeVisiblePanelIndex == 3);
+        bool cropToggled = (targetIndex == 4) != (_activeVisiblePanelIndex == 4);
         _transitionVersion++;
         _activeVisiblePanelIndex = targetIndex;
         for (int i = 0; i < 5; i++)
@@ -727,8 +732,9 @@ public partial class MainWindow : Window
         }
         if (targetIndex == 0) { UpdateTimelineScale(); UpdateFilmstripClip(); UpdateTrimVisuals(); }
         if (targetIndex == 1) UpdateAudioChannelIndicator(animate: false);
-        if (targetIndex == 4) UpdatePreviewCropOverlayVisibility();
-        else UpdatePreviewCropOverlayVisibility();
+        UpdatePreviewCropOverlayVisibility();
+        if (cropToggled) OnCropPanelChanged(targetIndex == 4);
+        RefreshAdjustedPreview();
         if (filtersToggled) OnFiltersPanelVisibilityChanged();
     }
 
@@ -769,6 +775,7 @@ public partial class MainWindow : Window
             if (version != _transitionVersion) return;
 
             bool filtersToggled = (targetIndex == 3) != (_activeVisiblePanelIndex == 3);
+            bool cropToggled = (targetIndex == 4) != (_activeVisiblePanelIndex == 4);
             outgoing.Visibility = Visibility.Collapsed;
             outgoing.Opacity = 0.0;
             _activeVisiblePanelIndex = targetIndex;
@@ -779,8 +786,9 @@ public partial class MainWindow : Window
 
             if (targetIndex == 0) Dispatcher.BeginInvoke(() => { UpdateTimelineScale(); UpdateFilmstripClip(); UpdateTrimVisuals(); });
             if (targetIndex == 1) Dispatcher.BeginInvoke(() => UpdateAudioChannelIndicator(animate: false));
-            if (targetIndex == 4) Dispatcher.BeginInvoke(UpdatePreviewCropOverlayVisibility);
-            else UpdatePreviewCropOverlayVisibility();
+            UpdatePreviewCropOverlayVisibility();
+            if (cropToggled) OnCropPanelChanged(targetIndex == 4);
+            RefreshAdjustedPreview();
             if (filtersToggled) OnFiltersPanelVisibilityChanged();
 
             incoming.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(155))

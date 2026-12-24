@@ -259,6 +259,8 @@ public partial class MainWindow
         _candidate = null;
         item.Duration = clip.Duration.TotalSeconds;
         item.TrimEnd = item.Duration;
+        item.VideoWidth = clip.VideoWidth;
+        item.VideoHeight = clip.VideoHeight;
 
         if (_appendCandidate)
         {
@@ -462,6 +464,8 @@ public partial class MainWindow
     {
         if (playing && _adjustDragActive) return;
         _isPlaying = playing;
+        // A subsequent Pause keeps the retained picture until an aspect control is used again.
+        if (playing && ActiveCropGroup == CropToolGroup.AspectRatio) _showCropPlaybackFrame = true;
         PlayPauseButton.IsChecked = playing;
         UpdatePreviewCropOverlayVisibility();
 

@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <Resource Include="Controls\FilterPreview.ps" />
+    <Resource Include="Controls\CropPreview.ps" />
     <!-- Offline bundled sample assets for static UI review -->
     <Resource Include="Assets\Samples\*.png" />
     <!-- Bundled Manrope font weights (SIL Open Font License) -->

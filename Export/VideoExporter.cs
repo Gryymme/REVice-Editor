@@ -202,8 +202,10 @@ internal static class VideoExporter
         string fps = video.Variable ? "" : $"fps={video.Rate},";
         string effects = cut.VideoFilter;
         if (effects.Length > 0) effects += ",";
+        string pixelPadding = cut.Crop?.IsEdited == true
+            ? "pad=ceil(iw/2)*2:ceil(ih/2)*2:0:0," : "";
         args.AddRange([$"-c:{track}", video.Encoder, $"-threads:{track}", "4",
-            $"-filter:{track}", $"{trim}{effects}{fps}scale={video.Width}:{video.Height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad={video.Width}:{video.Height}:(ow-iw)/2:(oh-ih)/2",
+            $"-filter:{track}", $"{trim}{effects}{fps}{pixelPadding}scale={video.Width}:{video.Height}:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1,pad={video.Width}:{video.Height}:(ow-iw)/2:(oh-ih)/2",
             $"-pix_fmt:{track}", "yuv420p"]);
         if (video.TargetBitrate > 0) args.AddRange([$"-b:{track}", $"{video.TargetBitrate}"]);
         else args.AddRange([$"-crf:{track}", $"{crf}"]);

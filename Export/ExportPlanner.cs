@@ -32,9 +32,8 @@ internal static class ExportPlanner
         var notices = new List<string>();
         var chapters = RemapChapters(cuts, settings.Container, notices);
 
-        var videos = cuts.Select(cut => (cut.Length, Track: cut.Source.Tracks.First(t => t.Kind == "video"))).ToArray();
-        var dimensions = videos.GroupBy(x => Math.Abs(x.Track.Rotation % 180) > 45 ? (Width: x.Track.Height, Height: x.Track.Width)
-                : (x.Track.Width, x.Track.Height))
+        var videos = cuts.Select(cut => (cut.Length, Track: cut.Source.Tracks.First(t => t.Kind == "video"), cut.Crop)).ToArray();
+        var dimensions = videos.GroupBy(x => CropGeometry.Canvas(x.Track, x.Crop))
             .Select(group => (group.Key, Seconds: group.Sum(x => x.Length))).ToArray();
         var size = dimensions.OrderByDescending(x => (long)x.Key.Width * x.Key.Height)
             .ThenByDescending(x => x.Seconds).First().Key;
@@ -77,6 +76,9 @@ internal static class ExportPlanner
                 if (first.Kind == "video" && cuts.Any(cut => FilterLooks.IsApplied(cut.Look, cut.LookIntensity)))
                     reason = reason.Length == 0 ? "a Filters look is applied to retained footage"
                         : reason + ", and a Filters look is applied to retained footage";
+                if (first.Kind == "video" && cuts.Any(cut => cut.Crop?.IsEdited == true))
+                    reason = reason.Length == 0 ? "Crop geometry is applied to retained footage"
+                        : reason + ", and Crop geometry is applied to retained footage";
 
                 var languages = tracks.Select(track => track.Language).Where(value => value.Length > 0).Distinct().ToArray();
                 var titles = tracks.Select(track => track.Title).Where(value => value.Length > 0).Distinct().ToArray();

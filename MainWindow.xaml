@@ -167,25 +167,28 @@
                     Background="{DynamicResource Brush.VideoFrameBg}"
                     CornerRadius="12"
                     HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    ClipToBounds="True">
-                <Grid x:Name="PreviewMediaHost">
-                    <Image x:Name="SamplePreviewImage"
-                           Stretch="Uniform"
-                           RenderOptions.BitmapScalingMode="HighQuality"
-                           AutomationProperties.Name="Video preview frame" />
-                    <Canvas x:Name="AdjustedPreviewLayer" Panel.ZIndex="1" IsHitTestVisible="False">
-                        <Image x:Name="AdjustedPreviewImage" Visibility="Collapsed" Stretch="Uniform"
-                               Width="{Binding ActualWidth, ElementName=AdjustedPreviewLayer}"
-                               Height="{Binding ActualHeight, ElementName=AdjustedPreviewLayer}"
-                               AutomationProperties.Name="Adjusted paused video frame" />
-                    </Canvas>
+                    VerticalAlignment="Center">
+                <Grid>
+                    <Grid x:Name="PreviewFilterHost" ClipToBounds="True">
+                        <Grid x:Name="PreviewMediaHost" Background="Transparent" ClipToBounds="True"
+                              SizeChanged="OnCropPreviewSurfaceSizeChanged">
+                            <Image x:Name="SamplePreviewImage"
+                                   Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                   AutomationProperties.Name="Video preview frame" />
+                            <Canvas x:Name="AdjustedPreviewLayer" Panel.ZIndex="1" IsHitTestVisible="False">
+                                <Image x:Name="AdjustedPreviewImage" Visibility="Collapsed" Stretch="Uniform"
+                                       Width="{Binding ActualWidth, ElementName=AdjustedPreviewLayer}"
+                                       Height="{Binding ActualHeight, ElementName=AdjustedPreviewLayer}"
+                                       AutomationProperties.Name="Adjusted paused video frame" />
+                            </Canvas>
+                        </Grid>
+                    </Grid>
                     <!-- Apple Photos–style crop rectangle overlay (visible on paused preview in Crop aspect-ratio group) -->
                     <Canvas x:Name="CropPreviewOverlay"
                             Panel.ZIndex="3"
                             Visibility="Collapsed"
-                            SizeChanged="OnPreviewCropOverlaySizeChanged"
-                            ClipToBounds="True">
+                            SizeChanged="OnPreviewCropOverlaySizeChanged">
                         <Path x:Name="CropShadePath"
                               Fill="#99000000"
                               IsHitTestVisible="False" />
@@ -1518,6 +1521,8 @@
                                      AutomationProperties.Name="Height" />
                         </Grid>
 
+                        <TextBlock x:Name="CustomCropUnitHint" TextWrapping="Wrap" Margin="0,0,0,12"
+                                   Foreground="{DynamicResource Brush.TextPrimary}" />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                             <Button x:Name="CustomCropCancelButton"
                                     Style="{StaticResource Button.PillCancel}"
@@ -1526,6 +1531,7 @@
                                     Click="OnCustomCropCancelClick"
                                     AutomationProperties.Name="Cancel" />
                             <Button x:Name="CustomCropSaveButton"
+                                    IsEnabled="False"
                                     Style="{StaticResource Button.PillDone}"
                                     Content="Save"
                                     Click="OnCustomCropSaveClick"

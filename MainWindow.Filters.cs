@@ -16,7 +16,7 @@ namespace REViceEditor;
 public partial class MainWindow
 {
     private readonly List<Image> _filterTileImages = [];
-    private sealed record FilterTileRequest(TimelineClip Clip, double Seconds, string Adjustments);
+    private sealed record FilterTileRequest(TimelineClip Clip, double Seconds, string Adjustments, CropState Crop);
     private CancellationTokenSource? _filterTileJob;
     private FilterTileRequest? _wantedFilterTiles;
     private FilterTileRequest? _completedFilterTiles;
@@ -44,7 +44,7 @@ public partial class MainWindow
         double strength = FilterLooks.Strength(intensity);
         if (_activeClip == null || strength == 0 || FilterLooks.Find(SelectedFilter) is not { } look)
         {
-            if (PreviewMediaHost.Effect != null) PreviewMediaHost.Effect = null;
+            if (PreviewFilterHost.Effect != null) PreviewFilterHost.Effect = null;
             return;
         }
 
@@ -54,7 +54,7 @@ public partial class MainWindow
             _filterPreviewEffect.SetLook(look, strength);
             _displayFilter = (SelectedFilter, strength);
         }
-        if (PreviewMediaHost.Effect == null) PreviewMediaHost.Effect = _filterPreviewEffect;
+        if (PreviewFilterHost.Effect == null) PreviewFilterHost.Effect = _filterPreviewEffect;
     }
 
     private void BuildFilterThumbnails()
@@ -195,7 +195,7 @@ public partial class MainWindow
         }
 
         string adjustments = AdjustmentFilters.Build(AdjustValues);
-        var position = new FilterTileRequest(clip, AdjustedSourceTime(clip), adjustments);
+        var position = new FilterTileRequest(clip, AdjustedSourceTime(clip), adjustments, clip.Crop);
         if (_wantedFilterTiles != position)
         {
             InvalidateFilterTiles();
@@ -218,15 +218,15 @@ public partial class MainWindow
     {
         // Render the visible video surface below the live look. A square VisualBrush captures
         // the actual decoder image without moving the playhead or reopening the source.
-        FrameworkElement? source = _displayedAdjustment != null ? AdjustedPreviewImage : _activeClip?.View;
-        if (source == null || source.ActualWidth < 1 || source.ActualHeight < 1) return null;
-        double width = source.ActualWidth, height = source.ActualHeight;
-        double side = Math.Min(width, height);
+        var source = PreviewMediaHost;
+        if (_activeClip == null || source.ActualWidth < 1 || source.ActualHeight < 1) return null;
+        Rect bounds = CropOutputBounds(CurrentCrop.Region);
+        double side = Math.Min(bounds.Width, bounds.Height);
         int size = ExportTools.FilterTileSize;
         var brush = new VisualBrush(source)
         {
             ViewboxUnits = BrushMappingMode.Absolute,
-            Viewbox = new Rect((width - side) / 2, (height - side) / 2, side, side),
+            Viewbox = new Rect(bounds.X + (bounds.Width - side) / 2, bounds.Y + (bounds.Height - side) / 2, side, side),
             Stretch = Stretch.Fill
         };
         var visual = new DrawingVisual();

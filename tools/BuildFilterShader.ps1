@@ -1,3 +1,5 @@
+param([ValidateSet('FilterPreview', 'CropPreview')][string]$Shader = 'FilterPreview')
+
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 
@@ -26,8 +28,9 @@ public static class FilterShaderCompiler
     public static void Compile(string input, string output)
     {
         byte[] source = File.ReadAllBytes(input);
+        IntPtr shader, errors;
         int result = D3DCompile(source, (UIntPtr)source.Length, input, IntPtr.Zero, IntPtr.Zero,
-            "main", "ps_2_0", 0x8000, 0, out IntPtr shader, out IntPtr errors);
+            "main", "ps_2_0", 0x8000, 0, out shader, out errors);
         try
         {
             if (result < 0)
@@ -50,4 +53,4 @@ public static class FilterShaderCompiler
 }
 '@
 
-[FilterShaderCompiler]::Compile((Join-Path $project 'Controls/FilterPreview.hlsl'), (Join-Path $project 'Controls/FilterPreview.ps'))
+[FilterShaderCompiler]::Compile((Join-Path $project "Controls/$Shader.hlsl"), (Join-Path $project "Controls/$Shader.ps"))

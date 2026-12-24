@@ -74,6 +74,9 @@ internal static class ExportPlanner
                 if (first.Kind == "video" && cuts.Any(cut => cut.AdjustFilter.Length > 0))
                     reason = reason.Length == 0 ? "Adjust settings are applied to retained footage"
                         : reason + ", and Adjust settings are applied to retained footage";
+                if (first.Kind == "video" && cuts.Any(cut => FilterLooks.IsApplied(cut.Look, cut.LookIntensity)))
+                    reason = reason.Length == 0 ? "a Filters look is applied to retained footage"
+                        : reason + ", and a Filters look is applied to retained footage";
 
                 var languages = tracks.Select(track => track.Language).Where(value => value.Length > 0).Distinct().ToArray();
                 var titles = tracks.Select(track => track.Title).Where(value => value.Length > 0).Distinct().ToArray();

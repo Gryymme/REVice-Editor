@@ -150,7 +150,7 @@ public partial class MainWindow
         var current = CaptureSnapshot();
         var target = _undoStack.Pop();
         _redoStack.Push(current);
-        ApplySnapshot(target);
+        ApplySnapshot(target, current);
         UpdateHistoryButtons();
         return true;
     }
@@ -161,12 +161,12 @@ public partial class MainWindow
         var current = CaptureSnapshot();
         var target = _redoStack.Pop();
         _undoStack.Push(current);
-        ApplySnapshot(target);
+        ApplySnapshot(target, current);
         UpdateHistoryButtons();
         return true;
     }
 
-    private void ApplySnapshot(EditorSnapshot snapshot)
+    private void ApplySnapshot(EditorSnapshot snapshot, EditorSnapshot current)
     {
         _restoringHistory = true;
         try
@@ -174,10 +174,21 @@ public partial class MainWindow
             CancelCandidate();
             CancelStripScrub();
             CancelAudioChannelPreview();
+            if (OnlyFiltersChanged(snapshot, current))
+            {
+                AdjustRulerSlider.CancelDrag();
+                FilterIntensitySlider.CancelDrag();
+                RestoreFilters(snapshot);
+                if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
+                else RefreshAdjustedPreview();
+                return;
+            }
+
             SetPreviewPlaying(false);
             _trimDragHandle?.CancelDrag();
             _playheadThumb?.CancelDrag();
             AdjustRulerSlider.CancelDrag();
+            FilterIntensitySlider.CancelDrag();
 
             bool hadPlaybackItem = _playbackItem != null && snapshot.Clips.Any(c => ReferenceEquals(c.Clip, _playbackItem));
             if (!hadPlaybackItem) ReleaseCurrentPlayer();
@@ -244,18 +255,7 @@ public partial class MainWindow
             }
 
             // Restore Filters.
-            FilterIntensities.Clear();
-            foreach (var (k, v) in snapshot.FilterIntensities) FilterIntensities[k] = v;
-            SelectedFilter = snapshot.SelectedFilter;
-            SelectedFilterLabel.Text = SelectedFilter;
-            foreach (var child in FilterThumbnailsRow.Children.OfType<RadioButton>())
-                child.IsChecked = string.Equals(child.Tag as string, SelectedFilter, StringComparison.Ordinal);
-            bool isOriginal = string.Equals(SelectedFilter, "ORIGINAL", StringComparison.Ordinal);
-            FilterIntensitySlider.BeginAnimation(OpacityProperty, null);
-            FilterIntensitySlider.IsHitTestVisible = !isOriginal;
-            FilterIntensitySlider.Opacity = isOriginal ? 0 : 1;
-            if (!isOriginal)
-                FilterIntensitySlider.Value = FilterIntensities.GetValueOrDefault(SelectedFilter, 100.0);
+            RestoreFilters(snapshot);
 
             // Restore Crop preset.
             SelectedCropPreset = snapshot.SelectedCropPreset;
@@ -312,18 +312,40 @@ public partial class MainWindow
         }
     }
 
+    private static bool OnlyFiltersChanged(EditorSnapshot target, EditorSnapshot current) =>
+        target.SelectedIndex == current.SelectedIndex &&
+        target.SelectedAdjust == current.SelectedAdjust &&
+        target.SavedVolumeBeforeMute == current.SavedVolumeBeforeMute &&
+        target.Clips.SequenceEqual(current.Clips) &&
+        (target.SelectedFilter != current.SelectedFilter || !ValuesEqual(target.FilterIntensities, current.FilterIntensities)) &&
+        SnapshotsEqual(target, current with { SelectedFilter = target.SelectedFilter, FilterIntensities = target.FilterIntensities });
+
+    private void RestoreFilters(EditorSnapshot snapshot)
+    {
+        FilterIntensities.Clear();
+        foreach (var (name, intensity) in snapshot.FilterIntensities) FilterIntensities[name] = intensity;
+        SelectedFilter = snapshot.SelectedFilter;
+        SyncFilterControls();
+    }
+
     private void OnCancelProjectClick(object sender, RoutedEventArgs e) => ClearTimeline();
 
     public void ClearTimeline()
     {
-        if (_clips.Count == 0) return;
+        bool canceledInitialLoad = IsInitialVideoLoading;
         CancelCandidate();
+        if (_clips.Count == 0)
+        {
+            if (canceledInitialLoad) SetPreviewStatus("");
+            return;
+        }
         CancelStripScrub();
         CancelAudioChannelPreview();
         SetPreviewPlaying(false);
         PushUndoSnapshot(CaptureSnapshot());
         ReleaseCurrentPlayer();
         ResetProjectAdjustments();
+        ResetProjectFilters();
         _clips.Clear();
         _selectedClip = null;
         _editedPlayhead = 0;

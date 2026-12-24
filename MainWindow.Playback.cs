@@ -31,11 +31,20 @@ public partial class MainWindow
     private bool _resumeAfterScrub;
     private bool _updatingPlayheadFromPlayback;
 
+    private static readonly DependencyPropertyKey IsInitialVideoLoadingPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(IsInitialVideoLoading), typeof(bool), typeof(MainWindow),
+            new PropertyMetadata(false));
+
+    public static readonly DependencyProperty IsInitialVideoLoadingProperty = IsInitialVideoLoadingPropertyKey.DependencyProperty;
+
+    public bool IsInitialVideoLoading => (bool)GetValue(IsInitialVideoLoadingProperty);
+
     private void OnOpenVideoClick(object sender, RoutedEventArgs e) => ChooseVideo(false);
     private void OnAddVideoClick(object sender, RoutedEventArgs e) => OpenAddVideoModal();
 
     private void ChooseVideo(bool append)
     {
+        if (append && _clips.Count == 0) return;
         string patterns = string.Join(';', SupportedVideoExtensions.Select(extension => $"*{extension}"));
         var picker = new OpenFileDialog
         {
@@ -57,17 +66,19 @@ public partial class MainWindow
 
     private void RequestOpen(string path, bool append)
     {
-        CancelCandidate();
         if (!SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
             !Uri.TryCreate(path, UriKind.Absolute, out var originalSource) || !originalSource.IsFile || originalSource.IsUnc)
         {
+            CancelCandidate();
             SetPreviewStatus(CannotOpenClip);
             return;
         }
 
+        CancelCandidate(replacing: true);
         var item = new TimelineClip(originalSource);
         _candidate = item;
         _appendCandidate = append && _clips.Count > 0;
+        SetValue(IsInitialVideoLoadingPropertyKey, _clips.Count == 0);
         StagePreviewClip(item);
         // Prime the left edge without competing with playback preparation for the entire strip.
         if (_candidate == item)
@@ -183,6 +194,7 @@ public partial class MainWindow
         _loadingClip = player;
         _isPlaying = wasPlaying;
         player.Open();
+        RefreshFilterTiles();
     }
 
     private async void StartChannelPreviewPreparation(TimelineClip item, int channels)
@@ -271,6 +283,7 @@ public partial class MainWindow
         _clips.Add(item);
         ResetHistory();
         ResetProjectAdjustments();
+        ResetProjectFilters();
         _userEditedSaveFileName = false;
         _selectedClip = item;
         _editedPlayhead = 0;
@@ -281,6 +294,7 @@ public partial class MainWindow
 
         clip.View.Visibility = Visibility.Visible;
         ApplyStaticPreviewState(isEmpty: false);
+        SetValue(IsInitialVideoLoadingPropertyKey, false);
         SeekPreview(0);
         SetTimelineZoom(MinZoom);
         SetPreviewStatus("");
@@ -324,6 +338,7 @@ public partial class MainWindow
             SetPreviewPlaying(false);
             _resumeAfterScrub = false;
             ReleaseCurrentPlayer();
+            SetFilterThumbnailsLoading(false);
             SetPreviewStatus("Playback stopped because Windows couldn’t read the video.");
         }
     }
@@ -377,12 +392,13 @@ public partial class MainWindow
         job?.Cancel();
     }
 
-    private void CancelCandidate()
+    private void CancelCandidate(bool replacing = false)
     {
         CancelCompatiblePreview();
         ReleaseClip(ref _pendingClip);
         if (_candidate is { } item) DisposeTimelineClip(item);
         _candidate = null;
+        if (!replacing) SetValue(IsInitialVideoLoadingPropertyKey, false);
     }
 
     private void ReleaseCurrentPlayer()
@@ -447,6 +463,7 @@ public partial class MainWindow
         if (playing && _adjustDragActive) return;
         _isPlaying = playing;
         PlayPauseButton.IsChecked = playing;
+        UpdatePreviewCropOverlayVisibility();
 
         if (playing)
         {
@@ -508,6 +525,7 @@ public partial class MainWindow
         _playbackItem = item;
         _loadingClip = CreatePlayer(item);
         _loadingClip.Open();
+        RefreshFilterTiles();
     }
 
     private void OnPlaybackTick(object? sender, EventArgs e)

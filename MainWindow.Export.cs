@@ -33,10 +33,9 @@ public partial class MainWindow
             ExportPlanText.Text = "Open a video to save.";
             return;
         }
-        if (SelectedFilter != "ORIGINAL" ||
-            SelectedCropPreset is not ("FREE" or "ORIGINAL"))
+        if (SelectedCropPreset is not ("FREE" or "ORIGINAL"))
         {
-            ExportPlanText.Text = "Reset the filter and crop options to save the timeline.";
+            ExportPlanText.Text = "Reset the crop option to save the timeline.";
             return;
         }
         if (!ExportTools.Available)
@@ -49,6 +48,8 @@ public partial class MainWindow
         _exportInspection = job;
         ExportSizeText.Text = "Inspecting sources…";
         string adjustFilter = AdjustmentFilters.Build(AdjustValues);
+        string look = SelectedFilter;
+        double intensity = CommittedFilterIntensity;
         var inputs = _clips.Select(clip => (clip.OriginalSource.LocalPath, clip.TrimStart, clip.TrimEnd, clip.Duration)).ToArray();
         var cuts = new List<SourceCut>();
         try
@@ -73,7 +74,7 @@ public partial class MainWindow
                         _exportPackets.Clear();
                     if (packets.Length <= packetCacheLimit) _exportPackets[key] = packets;
                 }
-                var cut = new SourceCut(source, input.TrimStart, end, whole, packets, adjustFilter);
+                var cut = new SourceCut(source, input.TrimStart, end, whole, packets, adjustFilter, look, intensity);
                 await Task.Run(cut.Prepare, job.Token);
                 cuts.Add(cut);
             }

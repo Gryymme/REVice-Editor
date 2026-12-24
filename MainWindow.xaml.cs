@@ -38,42 +38,6 @@ public partial class MainWindow : Window
     private const double ZoomStep = 0.5;
 
 
-    private static readonly (string Name, string AssetFile)[] FilterDefs =
-    [
-        ("ORIGINAL", "filter-original.png"),
-        ("VIVID", "filter-vivid.png"),
-        ("VIVID WARM", "filter-vivid-warm.png"),
-        ("VIVID COOL", "filter-vivid-cool.png"),
-        ("DRAMATIC", "filter-dramatic.png"),
-        ("DRAMATIC WARM", "filter-dramatic-warm.png"),
-        ("DRAMATIC COOL", "filter-dramatic-cool.png"),
-        ("MONO", "filter-mono.png"),
-        ("SILVERTONE", "filter-silvertone.png"),
-        ("NOIR", "filter-noir.png")
-    ];
-
-    private static readonly (string Name, double W, double H, string Kind)[] CropDefs =
-    [
-        ("FREE", 22, 16, "Free"),
-        ("ORIGINAL", 22, 14, "Original"),
-        ("SQUARE", 16, 16, "Rect"),
-        ("FLAT", 24, 13, "Rect"),
-        ("SCOPE", 26, 11, "Rect"),
-        ("9:16", 11, 20, "Rect"),
-        ("16:9", 22, 12.5, "Rect"),
-        ("4:5", 14, 17.5, "Rect"),
-        ("5:4", 19, 15, "Rect"),
-        ("3:4", 13.5, 18, "Rect"),
-        ("4:3", 20, 15, "Rect"),
-        ("2:3", 12, 18, "Rect"),
-        ("3:2", 21, 14, "Rect"),
-        ("5:7", 13, 18, "Rect"),
-        ("7:5", 20, 14.3, "Rect"),
-        ("1:2", 10, 20, "Rect"),
-        ("2:1", 24, 12, "Rect"),
-        ("CUSTOM", 20, 16, "Custom")
-    ];
-
     private int _selectedSegmentIndex;
     private int _activeVisiblePanelIndex;
     private int _transitionVersion;
@@ -106,7 +70,7 @@ public partial class MainWindow : Window
     // Public state properties for Codex handoff & automated checks
     public Dictionary<string, double> FilterIntensities { get; } = new();
     public string SelectedAdjust { get; private set; } = "";
-    public string SelectedFilter { get; private set; } = "ORIGINAL";
+    public string SelectedFilter { get; private set; } = FilterLooks.Original;
     public string SelectedCropPreset { get; private set; } = "FREE";
     public bool IsAudioMuted => _isMuted;
     public double AudioVolume => AudioVolumeSlider.Value;
@@ -141,13 +105,16 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         AdjustRulerSlider.DragThreshold = 0;
-        AdjustRulerSlider.DragStarted += OnAdjustDragStarted;
-        AdjustRulerSlider.DragPreviewChanged += OnAdjustDragPreviewChanged;
+        AdjustRulerSlider.DragStarted += () => OnVideoRulerDragStarted(filterIntensity: false);
+        AdjustRulerSlider.DragPreviewChanged += OnVideoRulerDragPreviewChanged;
+        FilterIntensitySlider.DragThreshold = 0;
+        FilterIntensitySlider.DragStarted += () => OnVideoRulerDragStarted(filterIntensity: true);
+        FilterIntensitySlider.DragPreviewChanged += OnVideoRulerDragPreviewChanged;
         _adjustPreviewTimer.Tick += (_, _) => RefreshAdjustedPreview();
         _playbackTimer.Tick += OnPlaybackTick;
         BuildAdjustButtons();
         BuildFilterThumbnails();
-        BuildCropPresets();
+        BuildCropUI();
 
         _timestampFadeTimer.Tick += (_, _) =>
         {
@@ -307,7 +274,7 @@ public partial class MainWindow : Window
         bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt;
         if (ctrl && !alt && (e.Key == Key.Z || e.Key == Key.Y))
         {
-            if (SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
                 return;
             if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
                 return;
@@ -322,10 +289,12 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
         {
-            if (SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
             {
                 // Keep Space from toggling playback behind modal overlays.
-                if (!(SaveVideoModalOverlay.IsVisible ? SaveVideoModalOverlay : AddVideoModalOverlay).IsKeyboardFocusWithin)
+                var topModal = CustomCropModalOverlay.IsVisible ? CustomCropModalOverlay
+                    : SaveVideoModalOverlay.IsVisible ? SaveVideoModalOverlay : AddVideoModalOverlay;
+                if (!topModal.IsKeyboardFocusWithin)
                     e.Handled = true;
                 return;
             }
@@ -341,7 +310,13 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            // Dismiss the topmost active pop-up (Save Video sits above Add Video) and consume Esc so main Cancel never runs.
+            // Dismiss the topmost active pop-up (Custom Crop -> Save Video -> Add Video) and consume Esc so main Cancel never runs.
+            if (CustomCropModalOverlay.Visibility == Visibility.Visible)
+            {
+                CloseCustomCropModal(animate: true, canceled: true);
+                e.Handled = true;
+                return;
+            }
             if (SaveVideoModalOverlay.Visibility == Visibility.Visible)
             {
                 CloseSaveModal();
@@ -351,6 +326,12 @@ public partial class MainWindow : Window
             if (AddVideoModalOverlay.Visibility == Visibility.Visible)
             {
                 CloseAddVideoModal();
+                e.Handled = true;
+                return;
+            }
+            if (IsInitialVideoLoading)
+            {
+                ClearTimeline();
                 e.Handled = true;
                 return;
             }
@@ -514,6 +495,14 @@ public partial class MainWindow : Window
         ThemeToggleButton.ToolTip = nextLabel;
     }
 
+    private static readonly DependencyPropertyKey HasTimelineClipsPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(HasTimelineClips), typeof(bool), typeof(MainWindow),
+            new PropertyMetadata(false));
+
+    public static readonly DependencyProperty HasTimelineClipsProperty = HasTimelineClipsPropertyKey.DependencyProperty;
+
+    public bool HasTimelineClips => (bool)GetValue(HasTimelineClipsProperty);
+
     public void ApplyStaticPreviewState(bool isEmpty)
     {
         bool showSample = !isEmpty && _clips.Count == 0;
@@ -525,6 +514,7 @@ public partial class MainWindow : Window
                 AddSampleThumbnails();
         }
         SamplePreviewImage.Visibility = showSample ? Visibility.Visible : Visibility.Collapsed;
+        SetFilterSampleTiles(showSample);
         FilmstripThumbnails.Visibility = showSample ? Visibility.Visible : Visibility.Collapsed;
         ClipPlaceholderTrack.Visibility = showClip ? Visibility.Visible : Visibility.Collapsed;
         ClipThumbnails.Visibility = showClip ? Visibility.Visible : Visibility.Collapsed;
@@ -532,20 +522,23 @@ public partial class MainWindow : Window
         PopulatedPreviewLayer.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
         PopulatedTimelineLayer.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
         TrimHandlesCanvas.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
-        PlayheadSlider.IsEnabled = !isEmpty;
+        PlayheadSlider.IsEnabled = showClip;
         PlayheadSlider.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
 
         EmptyStateLayer.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
         EmptyTimelineLayer.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
 
-        PlayPauseButton.IsEnabled = !isEmpty && !_adjustDragActive;
-        CancelButton.IsEnabled = !isEmpty;
-        DoneButton.IsEnabled = !isEmpty;
-        ZoomInButton.IsEnabled = !isEmpty;
-        ZoomOutButton.IsEnabled = !isEmpty;
-        AddVideoButton.IsEnabled = !isEmpty && _clips.Count > 0;
+        PlayPauseButton.IsEnabled = showClip && !_adjustDragActive;
+        CancelButton.IsEnabled = showClip;
+        DoneButton.IsEnabled = showClip;
+        ZoomInButton.IsEnabled = showClip;
+        ZoomOutButton.IsEnabled = showClip;
+        AddVideoButton.IsEnabled = showClip;
+        TabAudio.IsEnabled = TabAdjust.IsEnabled = TabFilters.IsEnabled = TabCrop.IsEnabled = showClip;
         UpdateClipSelection();
-        UpdateHistoryPill(!isEmpty && _clips.Count > 0, animate: _isLoaded);
+        if (!showClip) SelectVideoForEmptyTimeline();
+        SetValue(HasTimelineClipsPropertyKey, showClip);
+        UpdateHistoryPill(showClip, animate: _isLoaded);
 
         HideTimestampBubbleImmediate();
     }
@@ -553,8 +546,15 @@ public partial class MainWindow : Window
     // -------------------------------------------------------------------
     // Video Timeline Zoom, Add Sample Clip & True Rounded Clipping
     // -------------------------------------------------------------------
-    private void OnZoomOutClick(object sender, RoutedEventArgs e) => SetTimelineZoom(_timelineZoom - ZoomStep);
-    private void OnZoomInClick(object sender, RoutedEventArgs e) => SetTimelineZoom(_timelineZoom + ZoomStep);
+    private void OnZoomOutClick(object sender, RoutedEventArgs e)
+    {
+        if (HasTimelineClips) SetTimelineZoom(_timelineZoom - ZoomStep);
+    }
+
+    private void OnZoomInClick(object sender, RoutedEventArgs e)
+    {
+        if (HasTimelineClips) SetTimelineZoom(_timelineZoom + ZoomStep);
+    }
 
     public void SetTimelineZoom(double zoom)
     {
@@ -689,6 +689,12 @@ public partial class MainWindow : Window
         if (sender is not RadioButton rb || rb.Tag is not string tagStr || !int.TryParse(tagStr, out int index))
             return;
 
+        if (index != 0 && _clips.Count == 0)
+        {
+            SelectVideoForEmptyTimeline();
+            return;
+        }
+
         _selectedSegmentIndex = index;
         if (!_isLoaded)
         {
@@ -702,6 +708,12 @@ public partial class MainWindow : Window
 
     public void SetActivePanelImmediate(int targetIndex)
     {
+        if (targetIndex != 0 && _clips.Count == 0)
+        {
+            SelectVideoForEmptyTimeline();
+            return;
+        }
+        bool filtersToggled = (targetIndex == 3) != (_activeVisiblePanelIndex == 3);
         _transitionVersion++;
         _activeVisiblePanelIndex = targetIndex;
         for (int i = 0; i < 5; i++)
@@ -715,7 +727,17 @@ public partial class MainWindow : Window
         }
         if (targetIndex == 0) { UpdateTimelineScale(); UpdateFilmstripClip(); UpdateTrimVisuals(); }
         if (targetIndex == 1) UpdateAudioChannelIndicator(animate: false);
-        if (targetIndex == 4) UpdateCropOverlay(animate: false);
+        if (targetIndex == 4) UpdatePreviewCropOverlayVisibility();
+        else UpdatePreviewCropOverlayVisibility();
+        if (filtersToggled) OnFiltersPanelVisibilityChanged();
+    }
+
+    private void SelectVideoForEmptyTimeline()
+    {
+        TabVideo.IsChecked = true;
+        _selectedSegmentIndex = 0;
+        SetActivePanelImmediate(0);
+        UpdateSegmentIndicator(animate: false);
     }
 
     private void TransitionToPanel(int targetIndex)
@@ -746,6 +768,7 @@ public partial class MainWindow : Window
         {
             if (version != _transitionVersion) return;
 
+            bool filtersToggled = (targetIndex == 3) != (_activeVisiblePanelIndex == 3);
             outgoing.Visibility = Visibility.Collapsed;
             outgoing.Opacity = 0.0;
             _activeVisiblePanelIndex = targetIndex;
@@ -756,7 +779,9 @@ public partial class MainWindow : Window
 
             if (targetIndex == 0) Dispatcher.BeginInvoke(() => { UpdateTimelineScale(); UpdateFilmstripClip(); UpdateTrimVisuals(); });
             if (targetIndex == 1) Dispatcher.BeginInvoke(() => UpdateAudioChannelIndicator(animate: false));
-            if (targetIndex == 4) Dispatcher.BeginInvoke(() => UpdateCropOverlay(animate: false));
+            if (targetIndex == 4) Dispatcher.BeginInvoke(UpdatePreviewCropOverlayVisibility);
+            else UpdatePreviewCropOverlayVisibility();
+            if (filtersToggled) OnFiltersPanelVisibilityChanged();
 
             incoming.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(155))
             {
@@ -1070,165 +1095,6 @@ public partial class MainWindow : Window
         RecordCurrentStateForUndo();
         AdjustValues[SelectedAdjust] = value;
         if (!_adjustDragActive) RefreshAdjustedPreview();
-    }
-
-    // -------------------------------------------------------------------
-    // Filters Panel (true rounded RectangleGeometry clip on every thumbnail)
-    // -------------------------------------------------------------------
-    private void BuildFilterThumbnails()
-    {
-        FilterThumbnailsRow.Children.Clear();
-        for (int i = 0; i < FilterDefs.Length; i++)
-        {
-            var (name, file) = FilterDefs[i];
-            FilterIntensities[name] = 100.0;
-
-            var img = new Image
-            {
-                Source = new BitmapImage(new Uri($"pack://application:,,,/REViceEditor;component/Assets/Samples/{file}")),
-                Stretch = Stretch.UniformToFill,
-                Clip = new RectangleGeometry(new Rect(0, 0, 54, 54), 6, 6)
-            };
-            img.SizeChanged += (s, args) =>
-            {
-                if (s is Image target && args.NewSize.Width > 0 && args.NewSize.Height > 0)
-                {
-                    target.Clip = new RectangleGeometry(new Rect(0, 0, args.NewSize.Width, args.NewSize.Height), 6, 6);
-                }
-            };
-            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-
-            var btn = new RadioButton
-            {
-                GroupName = "FilterPreset",
-                Style = (Style)FindResource("RadioButton.FilterSquare"),
-                Margin = new Thickness(i == 0 ? 0 : 10, 0, 0, 0),
-                Tag = name,
-                ToolTip = name,
-                IsChecked = i == 0,
-                Content = img
-            };
-            AutomationProperties.SetName(btn, name);
-            btn.Checked += OnFilterChecked;
-            FilterThumbnailsRow.Children.Add(btn);
-        }
-    }
-
-    private void OnFilterChecked(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton rb || rb.Tag is not string name) return;
-        if (_isLoaded && !_restoringHistory && !string.Equals(SelectedFilter, name, StringComparison.Ordinal))
-            RecordCurrentStateForUndo();
-        SelectedFilter = name;
-        SelectedFilterLabel.Text = name;
-
-        bool isOriginal = string.Equals(name, "ORIGINAL", StringComparison.Ordinal);
-        FilterIntensitySlider.IsHitTestVisible = !isOriginal;
-        if (isOriginal)
-        {
-            FilterIntensitySlider.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140)));
-        }
-        else
-        {
-            _suppressSliderCallback = true;
-            FilterIntensitySlider.Value = FilterIntensities.TryGetValue(name, out double saved) ? saved : 100.0;
-            _suppressSliderCallback = false;
-            FilterIntensitySlider.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(170)));
-        }
-    }
-
-    private void OnFilterIntensityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_suppressSliderCallback || _restoringHistory || string.Equals(SelectedFilter, "ORIGINAL", StringComparison.Ordinal))
-            return;
-        if (Math.Abs(e.NewValue - e.OldValue) > 0.001)
-            RecordCurrentStateForUndo();
-        FilterIntensities[SelectedFilter] = e.NewValue;
-    }
-
-    // -------------------------------------------------------------------
-    // Crop Panel
-    // -------------------------------------------------------------------
-    private void BuildCropPresets()
-    {
-        CropPresetsRow.Children.Clear();
-        for (int i = 0; i < CropDefs.Length; i++)
-        {
-            var (name, w, h, kind) = CropDefs[i];
-            var iconHost = new Grid { Width = 28, Height = 22, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
-            iconHost.Children.Add(CreateCropIcon(w, h, kind));
-
-            var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            stack.Children.Add(iconHost);
-            stack.Children.Add(new TextBlock { Text = name, FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
-
-            var btn = new RadioButton
-            {
-                GroupName = "CropPreset",
-                Style = (Style)FindResource("RadioButton.CropPreset"),
-                Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0),
-                Tag = name,
-                ToolTip = $"Crop preset: {name}",
-                IsChecked = i == 0,
-                Content = stack
-            };
-            AutomationProperties.SetName(btn, $"Crop {name}");
-            btn.Checked += OnCropPresetChecked;
-            if (i == 0) _selectedCropButton = btn;
-            CropPresetsRow.Children.Add(btn);
-        }
-    }
-
-    private static UIElement CreateCropIcon(double w, double h, string kind)
-    {
-        if (kind == "Free")
-            return new Rectangle { Width = w, Height = h, RadiusX = 2, RadiusY = 2, StrokeThickness = 1.6, StrokeDashArray = new DoubleCollection { 2.2, 1.8 }, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.WithDynamicStroke("Brush.TextPrimary");
-        if (kind == "Original")
-            return new TextBlock { Text = "\uE91B", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        if (kind == "Custom")
-            return new TextBlock { Text = "\uE9E9", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        return new Rectangle { Width = w, Height = h, RadiusX = 1.8, RadiusY = 1.8, StrokeThickness = 1.6, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.WithDynamicStroke("Brush.TextPrimary");
-    }
-
-    private void OnCropPresetChecked(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton rb || rb.Tag is not string name) return;
-        if (_isLoaded && !_restoringHistory && !string.Equals(SelectedCropPreset, name, StringComparison.Ordinal))
-            RecordCurrentStateForUndo();
-        SelectedCropPreset = name;
-        _selectedCropButton = rb;
-        if (_isLoaded) UpdateCropOverlay(animate: !_restoringHistory);
-    }
-
-    private void OnCropScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateCropOverlay(animate: false);
-    private void OnCropLayoutChanged(object sender, SizeChangedEventArgs e) => UpdateCropOverlay(animate: false);
-
-    public void UpdateCropOverlay(bool animate)
-    {
-        if (_selectedCropButton == null || CropPresetsRow.ActualWidth <= 0) return;
-
-        Point pt = _selectedCropButton.TranslatePoint(new Point(0, 0), CropRowHost);
-        double targetX = pt.X;
-        double targetW = _selectedCropButton.ActualWidth;
-        double targetH = _selectedCropButton.ActualHeight;
-        if (targetW <= 0 || targetH <= 0) return;
-
-        Canvas.SetTop(CropSelectionOverlay, pt.Y);
-        CropSelectionOverlay.Height = targetH;
-
-        if (!animate)
-        {
-            CropOverlayTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            CropSelectionOverlay.BeginAnimation(WidthProperty, null);
-            CropOverlayTransform.X = targetX;
-            CropSelectionOverlay.Width = targetW;
-            return;
-        }
-
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var dur = TimeSpan.FromMilliseconds(200);
-        CropOverlayTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(targetX, dur) { EasingFunction = ease });
-        CropSelectionOverlay.BeginAnimation(WidthProperty, new DoubleAnimation(targetW, dur) { EasingFunction = ease });
     }
 
     // -------------------------------------------------------------------

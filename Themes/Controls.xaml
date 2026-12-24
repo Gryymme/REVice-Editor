@@ -907,6 +907,225 @@
         </Setter>
     </Style>
 
+    <!-- Hit-testable wrapper that shows Windows 'No' cursor when its child control is disabled -->
+    <Style x:Key="Border.DisabledCursorHost" TargetType="Border">
+        <Setter Property="Background" Value="Transparent" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding HasTimelineClips, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+                <Setter Property="Cursor" Value="No" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Single shared bouncing three-dot loader (transform + opacity only; stops automatically when hidden) -->
+    <Style x:Key="Control.LoadingDotsBase" TargetType="Control">
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="Visibility" Value="Collapsed" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Border Background="{TemplateBinding Background}"
+                            CornerRadius="6"
+                            IsHitTestVisible="False">
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    IsHitTestVisible="False">
+                            <Ellipse x:Name="Dot1"
+                                     Width="6.5"
+                                     Height="6.5"
+                                     Margin="2.4,0"
+                                     Fill="{TemplateBinding Foreground}"
+                                     Stroke="{TemplateBinding BorderBrush}"
+                                     StrokeThickness="{TemplateBinding BorderThickness}"
+                                     Opacity="0.45"
+                                     RenderTransformOrigin="0.5,0.5">
+                                <Ellipse.RenderTransform>
+                                    <TransformGroup>
+                                        <ScaleTransform x:Name="Dot1Scale" ScaleX="0.78" ScaleY="0.78" />
+                                        <TranslateTransform x:Name="Dot1Lift" Y="0" />
+                                    </TransformGroup>
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse x:Name="Dot2"
+                                     Width="6.5"
+                                     Height="6.5"
+                                     Margin="2.4,0"
+                                     Fill="{TemplateBinding Foreground}"
+                                     Stroke="{TemplateBinding BorderBrush}"
+                                     StrokeThickness="{TemplateBinding BorderThickness}"
+                                     Opacity="0.45"
+                                     RenderTransformOrigin="0.5,0.5">
+                                <Ellipse.RenderTransform>
+                                    <TransformGroup>
+                                        <ScaleTransform x:Name="Dot2Scale" ScaleX="0.78" ScaleY="0.78" />
+                                        <TranslateTransform x:Name="Dot2Lift" Y="0" />
+                                    </TransformGroup>
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                            <Ellipse x:Name="Dot3"
+                                     Width="6.5"
+                                     Height="6.5"
+                                     Margin="2.4,0"
+                                     Fill="{TemplateBinding Foreground}"
+                                     Stroke="{TemplateBinding BorderBrush}"
+                                     StrokeThickness="{TemplateBinding BorderThickness}"
+                                     Opacity="0.45"
+                                     RenderTransformOrigin="0.5,0.5">
+                                <Ellipse.RenderTransform>
+                                    <TransformGroup>
+                                        <ScaleTransform x:Name="Dot3Scale" ScaleX="0.78" ScaleY="0.78" />
+                                        <TranslateTransform x:Name="Dot3Lift" Y="0" />
+                                    </TransformGroup>
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                        </StackPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsVisible" Value="True">
+                            <Trigger.EnterActions>
+                                <BeginStoryboard x:Name="BeginBounce">
+                                    <Storyboard RepeatBehavior="Forever" Duration="0:0:1.10">
+                                        <!-- Dot 1 -->
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot1Lift" Storyboard.TargetProperty="Y" BeginTime="0:0:0.00">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="-5.0">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot1Scale" Storyboard.TargetProperty="ScaleX" BeginTime="0:0:0.00">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0.78" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="1.22">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0.78">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot1Scale" Storyboard.TargetProperty="ScaleY" BeginTime="0:0:0.00">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0.78" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="1.22">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0.78">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot1" Storyboard.TargetProperty="Opacity" BeginTime="0:0:0.00">
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="0.45" />
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.22" Value="1.0" />
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.48" Value="0.45" />
+                                        </DoubleAnimationUsingKeyFrames>
+
+                                        <!-- Dot 2 -->
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot2Lift" Storyboard.TargetProperty="Y" BeginTime="0:0:0.16">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="-5.0">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot2Scale" Storyboard.TargetProperty="ScaleX" BeginTime="0:0:0.16">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0.78" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="1.22">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0.78">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot2Scale" Storyboard.TargetProperty="ScaleY" BeginTime="0:0:0.16">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0.78" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="1.22">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0.78">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot2" Storyboard.TargetProperty="Opacity" BeginTime="0:0:0.16">
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="0.45" />
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.22" Value="1.0" />
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.48" Value="0.45" />
+                                        </DoubleAnimationUsingKeyFrames>
+
+                                        <!-- Dot 3 -->
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot3Lift" Storyboard.TargetProperty="Y" BeginTime="0:0:0.32">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="-5.0">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot3Scale" Storyboard.TargetProperty="ScaleX" BeginTime="0:0:0.32">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0.78" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="1.22">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0.78">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot3Scale" Storyboard.TargetProperty="ScaleY" BeginTime="0:0:0.32">
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.00" Value="0.78" />
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.22" Value="1.22">
+                                                <EasingDoubleKeyFrame.EasingFunction><CubicEase EasingMode="EaseOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                            <EasingDoubleKeyFrame KeyTime="0:0:0.48" Value="0.78">
+                                                <EasingDoubleKeyFrame.EasingFunction><SineEase EasingMode="EaseInOut" /></EasingDoubleKeyFrame.EasingFunction>
+                                            </EasingDoubleKeyFrame>
+                                        </DoubleAnimationUsingKeyFrames>
+                                        <DoubleAnimationUsingKeyFrames Storyboard.TargetName="Dot3" Storyboard.TargetProperty="Opacity" BeginTime="0:0:0.32">
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.00" Value="0.45" />
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.22" Value="1.0" />
+                                            <LinearDoubleKeyFrame KeyTime="0:0:0.48" Value="0.45" />
+                                        </DoubleAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <StopStoryboard BeginStoryboardName="BeginBounce" />
+                            </Trigger.ExitActions>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="Control.FilterLoadingOverlay" TargetType="Control" BasedOn="{StaticResource Control.LoadingDotsBase}">
+        <Setter Property="Background" Value="#66000000" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="BorderBrush" Value="#4D000000" />
+        <Setter Property="BorderThickness" Value="0.6" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsFilterThumbnailsLoading, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="Control.InitialLoadingOverlay" TargetType="Control" BasedOn="{StaticResource Control.LoadingDotsBase}">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsInitialVideoLoading, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Filter Square Thumbnail RadioButton (white outline in dark mode, black in light mode, smooth fade) -->
     <Style x:Key="RadioButton.FilterSquare" TargetType="RadioButton">
         <Setter Property="Width" Value="62" />
@@ -942,7 +1161,11 @@
                                 BorderThickness="1.5"
                                 SnapsToDevicePixels="True">
                             <Border CornerRadius="6" ClipToBounds="True">
-                                <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                <Grid>
+                                    <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                    <Control x:Name="LoadingOverlay"
+                                             Style="{StaticResource Control.FilterLoadingOverlay}" />
+                                </Grid>
                             </Border>
                         </Border>
                         <!-- Fading selected outline overlay (keeps thumbnails 100% visible) -->
@@ -1140,6 +1363,42 @@
                                    Value="{TemplateBinding HorizontalOffset}"
                                    Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
                     </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Crop/Adjust Circular Action Button (group switch button matching AdjustCircle dimensions) -->
+    <Style x:Key="Button.AdjustCircleAction" TargetType="Button">
+        <Setter Property="Width" Value="46" />
+        <Setter Property="Height" Value="46" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Focusable" Value="True" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual.Circle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid Width="46" Height="46">
+                        <Border x:Name="BaseRing"
+                                CornerRadius="23"
+                                Background="{DynamicResource Brush.AdjustCircleBg}"
+                                BorderBrush="{DynamicResource Brush.AdjustCircleBorder}"
+                                BorderThickness="1.75"
+                                SnapsToDevicePixels="True" />
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="BaseRing" Property="Background" Value="{DynamicResource Brush.AdjustCircleHoverBg}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="BaseRing" Property="Background" Value="{DynamicResource Brush.ControlGrayPressed}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

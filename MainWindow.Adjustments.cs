@@ -26,7 +26,8 @@ public partial class MainWindow
     private CancellationTokenSource? _adjustJob;
     private long _lastAdjustSample;
     private bool _adjustDragActive;
-    private double? _liveAdjustValue;
+    private double? _liveVideoRulerValue;
+    private bool _filterIntensityDrag;
     private int _adjustDragDirection;
     private int _adjustDragRevision;
 
@@ -47,27 +48,29 @@ public partial class MainWindow
         finally { _suppressSliderCallback = suppressed; }
     }
 
-    private void OnAdjustDragStarted()
+    private void OnVideoRulerDragStarted(bool filterIntensity)
     {
         _adjustDragActive = true;
+        _filterIntensityDrag = filterIntensity;
         _adjustDragRevision++;
         _lastAdjustSample = 0;
         PlayPauseButton.IsEnabled = false;
         if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
     }
 
-    private void OnAdjustDragPreviewChanged(double? value)
+    private void OnVideoRulerDragPreviewChanged(double? value)
     {
         if (value == null)
         {
             _adjustDragActive = false;
             _adjustDragDirection = 0;
-            PlayPauseButton.IsEnabled = PopulatedPreviewLayer.Visibility == Visibility.Visible;
+            PlayPauseButton.IsEnabled = _clips.Count > 0;
         }
 
-        if (value is { } next && AdjustValues.TryGetValue(SelectedAdjust, out double committed))
+        if (value is { } next)
         {
-            double delta = next - (_liveAdjustValue ?? committed);
+            double committed = _filterIntensityDrag ? CommittedFilterIntensity : AdjustValues.GetValueOrDefault(SelectedAdjust);
+            double delta = next - (_liveVideoRulerValue ?? committed);
             if (Math.Abs(delta) > .05)
             {
                 int direction = Math.Sign(delta);
@@ -75,7 +78,7 @@ public partial class MainWindow
                 _adjustDragDirection = direction;
             }
         }
-        _liveAdjustValue = value;
+        _liveVideoRulerValue = value;
         RefreshAdjustedPreview();
     }
 
@@ -95,16 +98,17 @@ public partial class MainWindow
 
     private void RefreshAdjustedPreview()
     {
+        UpdateFilterPreviewEffect();
         if (_playbackItem is not { } clip || _activeClip == null)
         {
             ClearAdjustedPreview();
             return;
         }
 
-        string? liveName = _liveAdjustValue.HasValue ? SelectedAdjust : null;
-        string filter = AdjustmentFilters.Build(AdjustValues, liveName, _liveAdjustValue.GetValueOrDefault());
+        string? liveName = !_filterIntensityDrag && _liveVideoRulerValue.HasValue ? SelectedAdjust : null;
+        string filter = AdjustmentFilters.Build(AdjustValues, liveName, _liveVideoRulerValue.GetValueOrDefault());
         double seconds = AdjustedSourceTime(clip);
-        if (_isPlaying || _pausedAdjustSourceFrame is { } cached && (cached.Clip != clip || cached.Seconds != seconds))
+        if (_pausedAdjustSourceFrame is { } cached && (_isPlaying || cached.Clip != clip || cached.Seconds != seconds))
             _pausedAdjustSourceFrame = null;
         if (_adjustRequest is { } running &&
             (running.Clip != clip || running.Playing != _isPlaying || !_isPlaying && running.Seconds != seconds))
@@ -116,6 +120,7 @@ public partial class MainWindow
             _adjustPreviewTimer.Stop();
             HideAdjustedFrame();
             SetAdjustedPreviewNotice(null);
+            RefreshFilterTiles();
             return;
         }
         if (!ExportTools.FfmpegAvailable)
@@ -124,10 +129,12 @@ public partial class MainWindow
             return;
         }
 
-        bool streaming = _isPlaying || _adjustDragActive && _liveAdjustValue.HasValue;
+        double? dragValue = _filterIntensityDrag ? null : _liveVideoRulerValue;
+        bool streaming = _isPlaying || _adjustDragActive && dragValue.HasValue;
         _adjustPreviewTimer.IsEnabled = streaming;
-        var request = new AdjustedFrame(clip, seconds, filter, _isPlaying, _liveAdjustValue, _adjustDragRevision);
+        var request = new AdjustedFrame(clip, seconds, filter, _isPlaying, dragValue, _adjustDragRevision);
         _desiredAdjustment = request;
+        RefreshFilterTiles();
 
         if (_displayedAdjustment is { } displayed &&
             (displayed.Clip != clip || displayed.Playing != request.Playing ||
@@ -181,10 +188,7 @@ public partial class MainWindow
                     }
                 }
                 if (bytes.Length == 0) throw new InvalidDataException("The source returned no video frame.");
-                using var stream = new MemoryStream(bytes);
-                var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-                frame.Freeze();
-                return frame;
+                return DecodePreviewBitmap(bytes);
             }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested)
@@ -236,6 +240,15 @@ public partial class MainWindow
         }
         // A seek can cancel a render and request the same frame and settings again.
         if (desired != null && (!current || desired != request)) RefreshAdjustedPreview();
+        else RefreshFilterTiles();
+    }
+
+    private static BitmapSource DecodePreviewBitmap(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes);
+        var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+        frame.Freeze();
+        return frame;
     }
 
     private void CancelAdjustedFrame()
@@ -249,6 +262,8 @@ public partial class MainWindow
         CancelAdjustedFrame();
         _desiredAdjustment = null;
         _pausedAdjustSourceFrame = null;
+        InvalidateFilterTiles();
+        SetFilterThumbnailsLoading(_isPlaying && _clips.Count > 0);
         _adjustPreviewTimer.Stop();
         HideAdjustedFrame();
         SetAdjustedPreviewNotice(notice);

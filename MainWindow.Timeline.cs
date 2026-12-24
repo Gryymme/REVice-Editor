@@ -212,7 +212,7 @@ public partial class MainWindow
         _stripAnimation = null;
     }
 
-    private void UpdateClipSelection() => RemoveVideoButton.IsEnabled = _selectedClip != null;
+    private void UpdateClipSelection() => RemoveVideoButton.IsEnabled = _clips.Count > 0 && _selectedClip != null;
 
     private void TrimSelected(bool start, double seconds)
     {

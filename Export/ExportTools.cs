@@ -16,8 +16,10 @@ internal sealed record TrackInfo(int Index, string Kind, string Codec, string Si
 internal readonly record struct Packet(int Track, double Time, long Size, bool Key, string Hash);
 internal sealed record ExportChapter(double Start, double End, string Title);
 internal sealed record SourceInfo(string Path, double Duration, double Start, long Bytes, long LastWriteTicks, TrackInfo[] Tracks, ExportChapter[] Chapters);
-internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool Whole, Packet[]? Packets, string AdjustFilter = "")
+internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool Whole, Packet[]? Packets, string AdjustFilter = "",
+    string Look = FilterLooks.Original, double LookIntensity = 100)
 {
+    internal string VideoFilter => FilterLooks.Combine(AdjustFilter, Look, LookIntensity);
     public double Length => Out - In;
     private Dictionary<int, (bool Copy, long Size)>? _trackCuts;
     public IEnumerable<Packet> Retained(int track) => (Packets ?? []).Where(p => p.Track == track &&
@@ -88,6 +90,8 @@ internal static class ExportTools
         });
 
     private const string PreviewScale = "scale=960:540:force_original_aspect_ratio=decrease:reset_sar=1";
+    private const string CachedFrameFormat = "setparams=range=limited,format=yuv444p";
+    internal const int FilterTileSize = 96;
 
     internal static Task<byte[]> RenderAdjustedFrameAsync(string path, double seconds, string filter, CancellationToken token) =>
         RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_threads", "2", "-threads", "2", "-protocol_whitelist", "file",
@@ -104,13 +108,46 @@ internal static class ExportTools
             "-movflags", "+empty_moov+frag_keyframe+default_base_moof+write_colr", "-f", "mov", "pipe:1"], token, ReadBytesAsync);
 
     internal static Task<byte[]> RenderCachedAdjustedFrameAsync(byte[] sourceFrame, string filter, CancellationToken token)
+        => RenderCachedBitmapAsync(sourceFrame, ["-vf", CachedGraph(filter) + "," + PreviewScale], token);
+
+    // The cached frame already went through WorkingFormat. MOV's colr atom does not carry its range.
+    private static string CachedGraph(string filter) =>
+        CachedFrameFormat + (filter.Length == 0 ? "" : filter[AdjustmentFilters.WorkingFormat.Length..]);
+
+    internal static Task<byte[]> RenderFilterTilesAsync(byte[] sourceFrame, string adjustments, CancellationToken token)
     {
-        // The cached frame already went through WorkingFormat. MOV's colr atom does not carry its range.
-        string graph = "setparams=range=limited,format=yuv444p" + filter[AdjustmentFilters.WorkingFormat.Length..] + "," + PreviewScale;
-        return RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_threads", "2",
-            "-protocol_whitelist", "pipe", "-f", "mov", "-i", "pipe:0", "-frames:v", "1", "-vf", graph,
-            "-c:v", "bmp", "-pix_fmt", "bgr24", "-threads:v", "1", "-f", "image2pipe", "pipe:1"], token, ReadBytesAsync, sourceFrame);
+        // Crop in display aspect ratio, then share the small square across the pointwise looks.
+        string square = $"crop=w='min(iw,ih/sar)':h='min(ih,iw*sar)',scale={FilterTileSize}:{FilterTileSize},setsar=1";
+        return RenderCachedBitmapAsync(sourceFrame, FilterTileGraph(CachedGraph(adjustments) + "," + square), token);
     }
+
+    internal static Task<byte[]> RenderCapturedFilterTilesAsync(byte[] square, CancellationToken token) =>
+        RenderPipedBitmapAsync(square, ["-f", "image2pipe", "-c:v", "bmp"],
+            FilterTileGraph("scale=out_color_matrix=bt709:out_range=limited,format=yuv444p,setparams=colorspace=bt709:range=limited"), token);
+
+    private static string[] FilterTileGraph(string sourceGraph)
+    {
+        int count = FilterLooks.Names.Count;
+        var inputs = Enumerable.Range(0, count).Select(index => $"[in{index}]");
+        var outputs = Enumerable.Range(0, count).Select(index => $"[tile{index}]");
+        string branches = string.Join(';', FilterLooks.Names.Select((name, index) =>
+        {
+            string look = FilterLooks.Build(name, 100);
+            return $"[in{index}]{(look.Length == 0 ? "null" : look)}[tile{index}]";
+        }));
+        string graph = $"[0:v]{sourceGraph},split={count}{string.Concat(inputs)};" +
+            $"{branches};{string.Concat(outputs)}hstack=inputs={count}[tiles]";
+        return ["-filter_complex", graph, "-map", "[tiles]"];
+    }
+
+    private static Task<byte[]> RenderCachedBitmapAsync(byte[] sourceFrame, string[] graphArgs, CancellationToken token)
+        => RenderPipedBitmapAsync(sourceFrame, ["-f", "mov"], graphArgs, token);
+
+    private static Task<byte[]> RenderPipedBitmapAsync(byte[] bytes, string[] inputArgs, string[] graphArgs, CancellationToken token)
+        => RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_threads", "2",
+            "-filter_complex_threads", "2", "-protocol_whitelist", "pipe", .. inputArgs, "-i", "pipe:0",
+            .. graphArgs, "-frames:v", "1",
+            "-c:v", "bmp", "-pix_fmt", "bgr24", "-threads:v", "1", "-f", "image2pipe", "pipe:1"], token, ReadBytesAsync, bytes);
 
     private static async Task<byte[]> ReadBytesAsync(StreamReader reader)
     {

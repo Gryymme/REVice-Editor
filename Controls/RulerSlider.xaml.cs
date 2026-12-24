@@ -48,6 +48,10 @@ public partial class RulerSlider : UserControl
         nameof(AccessibleLabel), typeof(string), typeof(RulerSlider),
         new PropertyMetadata("Value ruler slider", OnAccessibleLabelChanged));
 
+    public static readonly DependencyProperty ValueSuffixProperty = DependencyProperty.Register(
+        nameof(ValueSuffix), typeof(string), typeof(RulerSlider),
+        new PropertyMetadata(""));
+
     public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
     public event Action? DragStarted;
     public event Action<double?>? DragPreviewChanged;
@@ -109,6 +113,12 @@ public partial class RulerSlider : UserControl
     {
         get => (string)GetValue(AccessibleLabelProperty);
         set => SetValue(AccessibleLabelProperty, value);
+    }
+
+    public string ValueSuffix
+    {
+        get => (string)GetValue(ValueSuffixProperty);
+        set => SetValue(ValueSuffixProperty, value);
     }
 
     public RulerSlider()
@@ -323,7 +333,10 @@ public partial class RulerSlider : UserControl
     private void UpdateDragReadout(double continuousValue)
     {
         double nearest = SnapValue(continuousValue);
-        DragValueText.Text = Math.Round(nearest).ToString("0");
+        double rounded = Math.Round(nearest);
+        if (Math.Abs(rounded) < 0.0001) rounded = 0;
+        string sign = rounded > 0 && ValueSuffix == "°" ? "+" : "";
+        DragValueText.Text = $"{sign}{rounded:0}{ValueSuffix}";
     }
 
     private void RebuildScale()

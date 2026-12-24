@@ -1,6 +1,6 @@
 # REVice Editor handoff
 
-REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes clip selection, independent source trims, Undo/Redo, generated thumbnails, audio processing, fourteen project-wide video adjustments, persisted window state, and Save Video with an inline export plan. Filters and Crop expose UI state and still need media processing.
+REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes clip selection, independent source trims, Undo/Redo, generated thumbnails, audio processing, fourteen project-wide video adjustments, nine project-wide filter looks, persisted window state, and Save Video with an inline export plan. Crop is a UI placeholder.
 
 ## Build and run
 
@@ -18,6 +18,8 @@ dotnet run --project REViceEditor.csproj -- --sample-preview --theme=dark
 ```
 
 Startup is empty by default. `--sample-preview` opens the bundled static review state. `--empty` or `--preview=empty` overrides that flag. The theme flags override Windows app theme detection for the session.
+
+An empty timeline offers Video, Open Video, and the landing click and drop targets. Editing tabs and clip controls become available after a clip is ready. The static sample state still shows sample imagery and has no editable clips.
 
 ### Media helpers and deployment
 
@@ -45,6 +47,7 @@ Publish explicitly excludes the two executables. To enable Save in a deployed fo
 | Open and preview | [MainWindow.Playback.cs](MainWindow.Playback.cs) owns `ChooseVideo`, `RequestOpen`, `OnPreviewClipOpened`, `SeekPreview`, `TogglePlayback`, `OnPlaybackTick`, and lazy audio channel preview preparation (`GetPreviewCopyForChannelMode`, `ApplyPreviewAudioChannelMode`, `StartChannelPreviewPreparation`, `UpdatePreviewAudioVolume`). [Controls/PreviewPlayback.cs](Controls/PreviewPlayback.cs) wraps the WPF `MediaElement` with live `Volume`, `IsMuted`, and `ActivePreviewCopy`. [Controls/CompatiblePreview.cs](Controls/CompatiblePreview.cs) manages disposable AAC preview files (mono or stereo, MKV or MP4/MOV). The main window key handler routes Space. |
 | Audio UI and processing | `MainWindow.xaml` contains `AudioToolPanel`, `AudioVolumeSlider` (`Width="168"`), mute toggle, and `Same as source` / `Stereo` / `Mono` selectors (`AudioChannelGrid` `Width="366"` with `Padding="6,0"` so all labels fit at 760 px minimum width). [MainWindow.xaml.cs](MainWindow.xaml.cs) updates `SetMuted`, `OnAudioVolumeChanged`, and `OnAudioChannelChecked`, calling `UpdatePreviewAudioVolume` (instant, no regeneration) and `ApplyPreviewAudioChannelMode`. Export channel conversion and volume filtering are in `ExportPlanner.Create`, `ExportPlanner.ChannelFilter`, and `VideoExporter.ConfigureEncoder`. |
 | Adjust | [MainWindow.Adjustments.cs](MainWindow.Adjustments.cs) owns the project-wide `AdjustValues`, binds the ruler, and schedules adjusted preview samples. [Controls/RulerSlider.xaml.cs](Controls/RulerSlider.xaml.cs) separates transient drag previews from committed values. `MainWindow.History.cs` copies the shared values once per snapshot. [Export/AdjustmentFilters.cs](Export/AdjustmentFilters.cs) builds the shared graph. `ExportTools.RenderAdjustedFrameAsync` and `VideoExporter.ConfigureEncoder` run that graph for preview and export. |
+| Filters | [MainWindow.Filters.cs](MainWindow.Filters.cs) manages Filter state, native preview effects, paused-frame tile requests, and `IsFilterThumbnailsLoading`. [Controls/FilterPreviewEffect.cs](Controls/FilterPreviewEffect.cs) applies the look to the displayed video. [Export/FilterLooks.cs](Export/FilterLooks.cs) supplies the coefficients for both that effect and the FFmpeg export graph. `ExportTools.RenderCapturedFilterTilesAsync` renders the ten square tiles together from one capture of the paused surface. |
 | Save dialog | Done opens `OpenSaveModal` in [MainWindow.xaml.cs](MainWindow.xaml.cs). [MainWindow.Export.cs](MainWindow.Export.cs) implements `InspectExportInputs`, `RefreshExportPlan` (inline stream copy/convert details, audio output format, notices, and estimated size), `OnExportSaveClick` (no secondary approval pop-up; stale-plan guard refreshes if settings drifted), and cancellation. `MainWindow.xaml` contains `SaveVideoModalOverlay`, Original Quality and Custom settings, filename editing, container tabs, plan and size text, and yellow rounded `ProgressBar.ExportProgress`. |
 | Export | [Export/ExportTools.cs](Export/ExportTools.cs) probes original sources, defines cuts and packet information, and launches helpers. [Export/ExportPlanner.cs](Export/ExportPlanner.cs) makes per-track copy/conversion, layout, chapter, and size decisions. [Export/VideoExporter.cs](Export/VideoExporter.cs) stages and joins segments, verifies the output, and finalizes the destination. |
 
@@ -132,7 +135,35 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
-### Latest update (Esc modal order, centered status, timeline animations, playhead overlay, centered thumbnails)
+### Latest update (Crop tab UI: Transform & Aspect-ratio groups, preview overlay, Custom Values modal)
+
+Files changed: `MainWindow.Crop.cs` (new), `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Playback.cs`, `Controls/RulerSlider.xaml.cs`, `Themes/Controls.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added. This pass is **UI-only**; media processing for straighten/perspective/crop/custom values is left for Codex.
+
+Implemented & exposed Codex hooks:
+- **Crop tool groups (`MainWindow.Crop.cs`, `CropToolPanel` in `MainWindow.xaml`):**
+  - Default group on entering Crop is `CropToolGroup.Transform` with circular icon-only buttons for `STRAIGHTEN` (`−45` to `+45`), `VERTICAL` (`−30` to `+30`), and `HORIZONTAL` (`−30` to `+30`), reusing `RadioButton.AdjustCircle` and the shared `RulerSlider` (`CropRulerSlider`, `ValueSuffix=""` so the drag readout shows plain whole numbers like `-15`, `0`, `15` while preserving ranges, snapping, and degree values).
+  - Circular group-switch button (`Button.AdjustCircleAction`, matching `20×20` / `1.6px` stroke line icons) shows a softly rounded standalone **Crop** icon (`CreateCropOnlyIcon()`, action label `"Crop"`) in the Transform group and **two curved clockwise Rotate arrows** with minimalist single-barb arrowheads (`CreateRotateOnlyIcon()`, action label `"Rotate"`) in the Aspect-ratio group. Each is preceded by a subtle decorative `1×26` vertical divider (`CreateCropGroupDivider`, `IsHitTestVisible="False"`, `Brush.AdjustCircleBorder`) that sits between `FloatingPanelBorder` and `RulerTickMajor` in contrast and moves with the row when scrolled. Tooltip and `AutomationProperties.Name` match the action label; hovering or keyboard focus displays `"CROP"` / `"ROTATE"` in `SelectedCropLabel`.
+  - Aspect-ratio group (`CropPresetsScrollViewer`, horizontally scrollable via `ScrollViewer.ToolStrip`) uses circular buttons in exact order: `FREE`, `ORIGINAL`, `SQUARE`, `FLAT`, `SCOPE` (inward-curved top/bottom rectangle `Path`), `9:16`, `16:9`, `4:5`, `5:4`, `3:4`, `4:3`, `2:3`, `3:2`, `5:7`, `7:5`, `1:2`, `2:1`, `CUSTOM`, and `Rotate`. Numbered ratios render the ratio text inside the circle and leave `SelectedCropLabel` blank when selected.
+- **Preview crop rectangle overlay (`CropPreviewOverlay` in `MainWindow.xaml`):**
+  - Apple Photos–style overlay inside `PreviewMediaHost` (`Panel.ZIndex="3"`): seamless outside dimming (`CropShadePath` with `CombinedGeometry` `Exclude`), thin white border + subtle rule-of-thirds guides, 4 high-contrast L-shaped corner grips (`CropHandleTopLeft`/`TopRight`/`BottomLeft`/`BottomRight`), 4 centered midpoint edge grips (`CropHandleTop`/`Bottom`/`Left`/`Right` with tags `"T"`, `"B"`, `"L"`, `"R"`), and `CropMoveThumb`. Visible on the paused preview when in the Crop aspect-ratio group.
+- **Custom Values modal (`CustomCropModalOverlay` in `MainWindow.xaml`, `Panel.ZIndex="105"`):**
+  - Flat app-styled modal titled `"Use Custom Values"` with `"Units:"` `ComboBox` (`Ratio`, `Pixels`, `Inches`, `Centimeters`), `"Width:"` and `"Height:"` `TextBox` rows, bottom-right `Cancel` and `Save`, top-right overlay `X` (`Button.ModalClose`, `AutomationProperties.Name="Close"`), and topmost-first `Esc` dismissal in `OnPreviewKeyDown`.
+- **Exposed state & events for Codex (`MainWindow.Crop.cs`):**
+  - Properties: `ActiveCropGroup`, `SelectedCropTransform`, `CropTransformValues`, `StraightenAngle`, `VerticalAngle`, `HorizontalAngle`, `SelectedCropPreset`, `CropRectNormalized`, `CustomCropUnit`, `CustomCropWidthText`, `CustomCropHeightText`, `IsCustomCropModalOpen`.
+  - Methods: `SetCropToolGroup(CropToolGroup, bool)`, `UpdatePreviewCropOverlayVisibility()`, `UpdatePreviewCropOverlay()`, `OpenCustomCropModal()`, `CloseCustomCropModal(bool, bool)`.
+  - Events: `CropTransformValueChanged`, `CropPresetSelected`, `CropRectChanged`, `CustomCropValuesSaved`, `CustomCropValuesCanceled`.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF visual & automated checks (`RenderCheck`, Release `REViceEditor.dll`, 24/24 assertions passed):
+  - **Passed:** Default `Transform` group (`Straighten`, `Vertical`, `Horizontal`, `Crop`), initial hidden ruler & overlay, `−45°..+45°` (Straighten) and `−30°..+30°` (Vertical/Horizontal) ranges, stored angle values.
+  - **Passed:** Group switch hover labels (`"CROP"` / `"ROTATE"`), tooltips, and accessible names.
+  - **Passed:** Exact 19-button aspect-ratio order, inward-curved `Scope` icon, `16:9` leaving centered label blank, horizontal scrolling at `760px` minimum width.
+  - **Passed:** `"Use Custom Values"` modal `Units:` exact order (`Ratio,Pixels,Inches,Centimeters`), `X` accessible name `"Close"`, `Save` hook firing `Pixels:1920x1080`, `Esc` dismissal consuming `e.Handled` and firing `CustomCropValuesCanceled`.
+  - **Passed (visual inspection in dark & light themes):** Straighten/Horizontal transform views, Free/16:9 crop rectangle overlay with corner grips clamped inside overlay bounds, 760px scrolled preset strip, and Custom Values modal.
+- **Not live-desktop-tested in this pass:** dragging corner/move thumbs interactively with a physical mouse over a real playing/paused video, and physical `Tab` focus traversal across the scrolled aspect-ratio row.
+
+### Prior update (Esc modal order, centered status, timeline animations, playhead overlay, centered thumbnails)
 
 Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Playback.cs`, `MainWindow.Timeline.cs`, `MainWindow.Thumbnails.cs`, `MainWindow.History.cs`, `Themes/Controls.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
 
@@ -245,7 +276,7 @@ On the earlier Windows 11 test machine, the interleaved 720p MP4 runs at the con
 
 ## Limitations and next work
 
-- Wire Filters and Crop to processing. The current Save gate requires `Filters` at `ORIGINAL` and `Crop` at `FREE` or `ORIGINAL`. Open ClipClipGO remains a placeholder. There is no project save file or window bounds/position persistence beyond `WindowState` (`window-state.txt`).
+- Wire Crop to processing. Save requires Crop at `FREE` or `ORIGINAL`. Open ClipClipGO remains a placeholder. There is no project save file or window bounds/position persistence beyond `WindowState` (`window-state.txt`).
 - Multi-clip exports require compatible track counts and kinds. Subtitle and attachment timestamp remapping, unverified speaker mappings, and HDR encoding or tone mapping remain unsupported. The planner blocks those cases instead of silently dropping content. Broader codec, container, HDR metadata, and variable timing coverage outside the tested H.264 MKV path remains unverified.
 - The current code relies on WPF and Windows codecs for preview seeking and rendering. Cross-clip decoder opening, exact preview frame presentation near edits, performance on a two-vCPU/4 GB runner, and compatibility with other Windows builds remain unverified for the current build. The foreground theme tests use the app's setting. They do not establish live OS theme-change behavior or physical touchpad panning on this pass.
 
@@ -383,3 +414,119 @@ The earlier Release reproduced the reported sequence on `Sample-Video/Natures_Fu
 To repeat the foreground check manually, open a local clip, start playback, and switch to Adjust. Hold Exposure and move the ruler less than one tick, then sweep in both directions without releasing. Press Space during the hold. Release and verify the image settles to the snapped value at the same paused position. Undo once, then repeat with Saturation and use Escape to cancel. The local STA harness can repeat this with `--adjust-paused-drag` and optionally `--real-mkv`. Run `--adjust-project --foreground` for shared state and Save, or `--space --foreground` for playback shortcuts. Build the harness using the path above and verify its copied app DLL matches the Release build. The ignored console harness command `dotnet run --project obj/AdjustVerification/AdjustVerification.csproj -c Release -- --independent-retest` repeats the frame matrix.
 
 The preview samples held inputs, with a maximum cadence of about eight renders per second and a full-size cached frame of approximately 6 MiB at 1080p. HDR, sustained long-GOP 4K dragging, and playback performance on a low-spec machine were not tested in this pass.
+
+## Project-wide Filters
+
+Release build `dotnet build REViceEditor.csproj -c Release --no-restore` passed with **0 warnings and 0 errors**. Filters use the existing FFmpeg helper. The app adds no runtime dependency or packaged LUT assets.
+
+`MainWindow.Filters.cs` owns the tile strip and coordinates the selected look and remembered 0–100 strengths with the shared preview scheduler in `MainWindow.Adjustments.cs`. Each look starts at 100%. Original hides the ruler. Selection and completed intensity edits are separate undo steps. The same settings apply to every clip, including later appends. Opening a replacement project resets the selection and strengths.
+
+Filter-only history entries restore the saved Filter controls and refresh the current preview. The original full timeline restoration could leave the Windows playback clock parked on the H.264 chart when resuming after Undo and Redo. The foreground reproduction resumed successfully once it reused the existing paused player and frame.
+
+Selecting a look or pressing the intensity ruler pauses playback at the current position. Drag samples use fractional strength, release snaps once, and Escape restores the last committed strength. A user can resume manually after editing. A paused frame from the original source feeds the main preview and the tiles. One background FFmpeg pass applies the committed Adjust grade once, center-crops in display aspect ratio, reduces the image to 96×96, and branches into Original and the nine independent looks at full strength. A look or strength change leaves the tile images intact. Seeking or switching source frames invalidates the batch. The sample-only startup mode retains its bundled UI review tiles.
+
+`Export/FilterLooks.cs` defines the full-strength look in normalized, limited-range YUV and interpolates each channel from the input to the look with strength divided by 100. The graph order is working-format normalization, Adjust, look, and output scaling. `MainWindow.Export.cs` snapshots the graph inputs for every retained range of the original clips. `ExportPlanner` discloses video encoding for active looks. Original and 0% leave compatible video passthrough available, and compatible untouched audio retains its separate copy decision.
+
+| Look | Full-strength effect |
+|---|---|
+| Original | The frame with its Adjust grade and no look. |
+| Vivid | 1.30× chroma, mild contrast, and a midtone lift. |
+| Vivid Warm | Vivid curve with 1.28× chroma and an amber shift. |
+| Vivid Cool | Vivid curve with 1.28× chroma and a blue shift. |
+| Dramatic | Steeper midtones and softer endpoints, with 0.82× chroma. |
+| Dramatic Warm | Dramatic curve with 0.85× chroma and an amber shift. |
+| Dramatic Cool | Dramatic curve with 0.85× chroma and a blue shift. |
+| Mono | Grayscale with a lifted black point and compressed tonal range. |
+| Silvertone | Grayscale with deeper shadows, brighter upper midtones, and more contrast than Mono. |
+| Noir | Grayscale with the steepest tonal curve and clipped extremes. |
+
+The looks use public Photos examples for visual direction. The displayed Vivid Warm example adds amber to a color scene, and the Photos city-street comparison shows stronger tonal separation in Silvertone. Core Image describes a softer Mono and high-contrast Noir. These references informed the original Windows transforms. Matching iPhone outputs for the editor's source frames were unavailable, so intensity and pixel differences against an iPhone render remain unmeasured. [Apple Photos user guide](https://support.apple.com/en-ie/guide/iphone/iphb08064d57/27/ios/27) · [Photos city-street example](https://www.seabrookphotographyclub.com/uploads/1/4/2/2/142273304/tim_belber_pdf_april_18_2024_presentation.pdf#page=28) · [Apple Core Image Filter Reference](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Reference/CoreImageFilterReference/) · [Adobe’s iPhone filter descriptions](https://www.adobe.com/creativecloud/photography/discover/iphone-camera-filters.html)
+
+### Verification
+
+Logs and fixtures are in `obj/AdjustVerification/` in this workspace.
+
+| Scope | Result |
+|---|---|
+| Foreground chart and three-clip project | 56 checks with the 384×256 H.264/AAC chart. Exercised all looks and Original in the main preview, same-frame tiles, selecting a filter while playing, manual resume after Undo/Redo, holding and moving the ruler through fractional values, 0%, 80% and 100%, per-look memory, clip replacement, append, and the native Save picker. The final edited join had Vivid Cool at 57%. Log `filters-chart-resume-final.txt`. |
+| Foreground representative footage | 48 checks with the 1080p `Sample-Video/Natures_Fury.mkv` and 56 with the local `obj/PreviewVerification/flower.mp4`. Both showed all looks and manual resume. The MKV run verified that rapid seeks update the tiles to the last paused timestamp. Both verified that Adjust refreshes the whole tile strip while retaining the selected look and strength. Logs `filters-camera.txt` and `filters-flower.txt`. |
+| Automated tile and export checks | 99 checks. Compared all ten 96×96 tiles against an independently cropped 256×256 source region, verified the shared Adjust grade on Original and Noir tiles, and decoded every look exported at 50% and 100%. The largest mean absolute difference from preview was 3.71 8-bit RGB levels, including three different chart clips trimmed to 1.5 s each with a combined grade. Checked the color and contrast directions, Original and 0% passthrough, and copied AAC packet payloads. Log `filters-engine.txt`. |
+| Native-picker export verification | 5 checks on the 9.029 s chart join. At 1.1, 4.1, and 7.1 s, the decoded sections differed from their corresponding previews by mean 2.01, 1.83, and 1.81 8-bit RGB levels. All 426 AAC packet payloads matched the three originals in order. Log `filters-project-output.txt`. |
+| Existing Adjust regression check | 26 foreground checks passed for held input, Space blocking, manual resume, snap, undo, and cancellation on Adjust. Log `filters-adjust-regression.txt`. |
+| Existing Space shortcut checks | 45 foreground checks passed across tabs, focused controls, trim endpoints, and the Save modal. The keyboard harness needed an initial native click to receive key events on this desktop. The first attempt stopped at the same focus check on both the pre-Filters baseline and the current build. Log `filters-space-after-click.txt`. |
+
+For a manual repeat, open the chart or `Sample-Video/Natures_Fury.mkv`, start playback, enter Filters, and select Vivid. Compare the ten tiles on the resulting paused image. Resume with Space, press the intensity ruler, and move less than a tick before releasing. Undo and redo, set the strength to zero, and confirm the same image as Original. Seek to a different frame, append another clip, and confirm the project selection is retained. Save with a nonzero strength and check the inline video conversion and audio copy plan.
+
+The local foreground harness supports `--filters --chart-resume --foreground`, `--filters --real-mkv --foreground`, and `--filters --real-mp4 --foreground`. Build it from `obj/PreviewVerification/Verification.csproj` as above, stage the existing helpers beside it, and check the copied app DLL against Release. Run `dotnet run --project obj/AdjustVerification/AdjustVerification.csproj -c Release -- --filters` for the matrix or use `--filters-join-output` to check the most recent foreground chart export.
+
+At this milestone, Filter preview used sampled FFmpeg frames. The current native presentation and capture paths are described below. HDR, added Filters coverage in MP4/MOV exports, and sustained 4K performance were not verified in this pass.
+
+## Filters playback and paused-frame refresh
+
+Release build `dotnet build REViceEditor.csproj -c Release --no-restore` passed with **0 warnings and 0 errors**.
+
+- Opening Filters previously requested a separate FFmpeg preview even at Original. Its input seek selected the next decoded frame for between-frame positions. The 6 fps fixture at 1.630 s returned 1.666667 s under FFmpeg, and the native playhead never moved. The tab now keeps the existing video surface and captures that paused presentation for thumbnails.
+- The former preview cleared its overlay when Play/Pause changed mode and discarded playback samples once they aged past the native clock tolerance. The native unfiltered surface showed through. The baseline exposed it in 3 of 18 observations on the MP4 and 15 of 18 on `Natures_Fury.mkv`. Both baselines retained the previous tile throughout the playback observations and initially had no filtered overlay after pausing.
+- The WPF effect applies each look to the composed preview surface after any Adjust processing. The same effect and intensity stay active during Play and Pause. The WPF player still owns native decoding, audio, timing, and seeking. The look uses the shared preset coefficients in `Export/FilterLooks.cs`. Export continues to apply the look after Adjust from the original source with FFmpeg. Its encoded-YUV rounding and the preview's BT.709 RGB conversion can produce small pixel differences.
+- Each paused thumbnail request captures one 96×96 center crop of the video or the completed Adjust surface before the selected look is applied. Original uses that capture directly. One background FFmpeg batch applies the nine full-strength looks to the same captured pixels. A short capture delay lets the paused presentation settle and coalesces rapid seeks. A seek, resume, clip change, or leaving Filters invalidates the request. Only the latest request can publish tiles.
+
+The pixel shader bytecode is an 852-byte WPF resource. Its source is `Controls/FilterPreview.hlsl`. Run `& .\tools\BuildFilterShader.ps1` from the root to regenerate it with Windows `d3dcompiler_47.dll`. The app uses the compiled resource at runtime. No additional runtime helper ships with the app. Adjust playback retains the existing sampled preview path.
+
+### Antigravity binding
+
+`MainWindow.IsFilterThumbnailsLoading` is a public read-only Boolean dependency property. Bind the thumbnail waiting UI to `{Binding IsFilterThumbnailsLoading, RelativeSource={RelativeSource AncestorType=Window}}` inside the editor window. It is true during playback, while the paused frame settles, and while the current batch is pending. It becomes false when the current batch completes or fails. Old tiles are cleared on invalidation. An obsolete batch cannot publish tiles or clear the newer request's waiting state.
+
+The reproduction and retest logs are under `obj/AdjustVerification/`. `filter-playback-baseline.txt` and `filter-playback-mkv-baseline.txt` record the old behavior. The STA harness builds from `obj/PreviewVerification/Verification.csproj` as described above. Run `--filter-playback --foreground` with the 6 fps H.264/AAC `filter-frame-clock.mp4` fixture, or add `--real-mkv` for `Sample-Video/Natures_Fury.mkv`. Both append the existing local `flower.mp4` fixture to cover a playing clip transition.
+
+## Filters thumbnail loading animation
+
+Files changed: `Themes/Controls.xaml`, `MainWindow.Filters.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- Added one reusable `Control.FilterLoadingOverlay` style in `Themes/Controls.xaml` inside `RadioButton.FilterSquare` (above the thumbnail `ContentPresenter` inside the inner `CornerRadius="6"` clip border, and below the `SelectedOutline` overlay so the selection outline remains crisp in both dark and light themes).
+- Three centered horizontal dots (`Ellipse`, `Fill="#FFFFFF"`, subtle dark stroke) sit on a `#66000000` rounded scrim (`CornerRadius="6"`) so dots stay readable over both bright and dark images. The overlay is `IsHitTestVisible="False"` and causes no layout shift (`62×62` tiles unchanged).
+- Bound `Visibility` directly to `{Binding IsFilterThumbnailsLoading, RelativeSource={RelativeSource AncestorType=Window}}` via `DataTrigger`. A `Trigger` on `IsVisible="True"` starts the looping left-to-right `PulseStoryboard` (`1.05 s`, staggered `0.00 / 0.18 / 0.36 s` `SineEase` scale + opacity pulses) and calls `StopStoryboard` in `ExitActions` when loading finishes, fails, or Filters is hidden.
+- Updated `InvalidateFilterTiles(bool clearImages = false)` / `ClearPublishedFilterTiles(bool clearImages = false)` in `MainWindow.Filters.cs` so refreshing during playback, pause, seek, or Adjust changes keeps the last available thumbnail visible underneath while waiting; `ResetProjectFilters()` passes `clearImages: true` so cleared/replaced projects drop old thumbnails.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF visual & real playback lifecycle harness (Release `REViceEditor.dll`, `DispatcherSynchronizationContext`, bundled `ffmpeg.exe`/`ffprobe.exe`):
+  - **Passed (visual, dark & light themes + 3× zoom):** `dots_dark_loading.png`, `dots_light_loading.png`, `dots_dark_ready.png`, and `zoom_dots_dark_loading.png` confirm all 10 tiles (including `Original`) display the 3 pulsing dots inside `CornerRadius="6"`, previous thumbnails stay visible underneath, selection outlines remain crisp, `IsHitTestVisible == false`, and tile bounds stay `62×62`.
+  - **Passed (real `obj/PlaybackFixtures/test-720p.mp4` lifecycle):** Initial paused batch settled (`10/10` tiles non-null, overlays `Collapsed`). During playback, `IsFilterThumbnailsLoading == true`, all 10 overlays `Visible`, and all 10 previous thumbnails stayed underneath. Immediately after pause, loading remained `true` and overlays `Visible` until the fresh batch completed, then collapsed. Rapid play → pause → play → pause settled cleanly (`10/10` tiles, overlays `Collapsed`). Switching away from Filters while playing set `IsVisible == false` on all 10 overlays (triggering `StopStoryboard`).
+- **Not live-desktop-tested in this pass:** subjective smoothness of the looping animation on a physical 60/120 Hz monitor during extended playback, and forced FFmpeg failure during thumbnail generation (verified by code path: `SetFilterThumbnailsLoading(false)` collapses the overlay and leaves existing fallback visible).
+
+| Verification | Result |
+|---|---|
+| Foreground paused frame, playback, and tiles | 36 checks each on the MP4 and MKV. Opening Filters changed zero of 36 sampled desktop pixels on each clip and preserved the playhead. The look stayed visible through two play/pause cycles and into the appended clip. Tile captures matched the paused surface after each cycle, rapid seeks, and a clip switch. The edited playhead tracked the same native media clock. Logs `filter-playback-final.txt` and `filter-playback-mkv-final.txt`. |
+| Native look appearance | 19 foreground checks. Original and all nine looks were distinct on the chart. The largest mean absolute shader-to-FFmpeg tile difference was 1.165 8-bit RGB levels. Log `filter-playback-looks.txt`. |
+| Waiting state and failure | A WPF binding observed the waiting state during both play/pause and seek tests. Seven more checks used a harness copy without FFmpeg. Waiting cleared after the thumbnail failure, no old tiles appeared, and the native look remained available. Log `filter-playback-failure.txt`. |
+| Shortcut and Adjust regressions | 45 Space shortcut checks and 26 paused Adjust interaction checks passed in the foreground. Logs `filter-playback-space.txt` and `filter-playback-adjust.txt`. |
+| Export regression | 99 automated checks passed for the FFmpeg look definitions, the neutral passthrough path, compatible audio preservation, and a combined Adjust and Filters join. The greatest mean RGB difference between the cached preview reference and decoded exports was 3.71 levels. Log `filter-playback-export-regression.txt`. |
+
+Playback timing checks compared the edit clock with the native media clock. They did not measure end-to-end lip sync. HDR rendering and sustained 4K playback were outside this pass.
+
+## Empty timeline and first open
+
+`MainWindow.HasTimelineClips` and `MainWindow.IsInitialVideoLoading` are read-only Boolean dependency properties. Bind them from the editor window, for example `{Binding IsInitialVideoLoading, RelativeSource={RelativeSource AncestorType=Window}}`.
+
+- `HasTimelineClips` becomes true when a ready clip is installed. When the last clip leaves the timeline, the app selects Video immediately and invalidates any pending tab transition. Disabled tabs are also guarded in selection handlers and the programmatic panel entry point.
+- `IsInitialVideoLoading` becomes true when a picked or dropped file starts opening into an empty timeline. It stays true through decoder fallback and clears on success, failure, or explicit cancellation. Escape cancels the pending first open. Dismissing the picker leaves the current request alone. A newer valid request inherits the waiting state without a false pulse, and existing candidate and fallback identity checks reject older callbacks.
+
+Release built with zero warnings and errors using `dotnet build REViceEditor.csproj -c Release --no-restore`. The local STA harness passed 24 foreground checks with `--empty-timeline --foreground`. It covered startup, blocked mouse and keyboard tab selection, programmatic tab selection, raised clip-control commands, native picker cancellation, corrupt MP4 failure, and successful first open of `flower.mp4`. It also cleared the timeline from Filters, cleared it during a tab transition, undid Clear, removed the final clip from Audio, injected callbacks from a superseded candidate, and canceled an in-flight open through `ClearTimeline`. A native landing click opened the picker and a simulated WPF file drop exercised the drop handler. The harness observed the loading property transitions directly. Results are recorded in `obj/AdjustVerification/empty-timeline.txt`.
+
+### Empty unavailable cursors, initial-load dots, and bouncing animation
+
+Files changed: `Themes/Controls.xaml`, `MainWindow.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Unavailable cursor on empty timeline:** Added hit-testable `Border.DisabledCursorHost` (`Background="Transparent"`, `DataTrigger` on `HasTimelineClips == False` setting `Cursor="No"`) wrapping `TabAudio`, `TabAdjust`, `TabFilters`, `TabCrop`, `PlayPauseButton`, `ZoomOutButton`, `ZoomInButton`, `AddVideoButton`, and `RemoveVideoButton` without altering visuals or enabled states. Normal cursors return automatically when `HasTimelineClips == true`.
+- **Single shared bouncing three-dot loader:** Refactored `Control.FilterLoadingOverlay` onto a shared `Control.LoadingDotsBase` style using only `ScaleTransform`, `TranslateTransform` (`Y: 0 → -5 → 0`), and `Opacity` (`0.45 → 1.0 → 0.45`) in a seamless `1.10 s` left-to-right staggered wave (`0.00 / 0.16 / 0.32 s`, `CubicEase EaseOut` up, `SineEase EaseInOut` down). `BeginBounce` starts on `IsVisible == True` and `StopStoryboard` stops it immediately when hidden.
+- **Initial-load indicators:** Added `Control.InitialLoadingOverlay` (`BasedOn="{StaticResource Control.LoadingDotsBase}"`, `Background="Transparent"`, theme-aware `Foreground="{DynamicResource Brush.TextPrimary}"`, bound to `IsInitialVideoLoading`) centered inside both `EmptyStateLayer` and `EmptyTimelineLayer`. Existing placeholder content uses `Visibility="Hidden"` (not `Collapsed`) while loading so both areas keep identical dimensions; both loaders disappear when loading succeeds, fails, or is canceled.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF visual & real open harness (Release `REViceEditor.dll`, `DispatcherSynchronizationContext`, bundled `ffmpeg.exe`/`ffprobe.exe`):
+  - **Passed (empty cursors):** All 9 cursor hosts report `Cursor == Cursors.No` with non-null `Transparent` backgrounds and disabled inner controls when `HasTimelineClips == false`; all 9 revert to normal cursors and enabled controls after `test-720p.mp4` opens.
+  - **Passed (initial loading indicators, dark & light themes):** `bounce_init_dark.png` and `bounce_init_light.png` confirm centered white/black bouncing dots in both `EmptyStateLayer` and `EmptyTimelineLayer`, zero dimension shift (`< 0.5 px`), and clean collapse on idle, real `corrupt.mkv` failure, and real `test-720p.mp4` success.
+  - **Passed (Filters bounce, dark & light themes):** `bounce_filters_dark.png` and `bounce_filters_light.png` confirm the updated bouncing wave inside the rounded tile bounds with selection outlines visible; hiding Filters sets `IsVisible == false` on all 10 overlays (stopping the storyboard).
+- **Not live-desktop-tested in this pass:** physical mouse hover cursor rendering on Windows desktop and subjective 60/120 Hz bounce smoothness on a physical monitor.

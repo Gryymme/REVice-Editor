@@ -180,6 +180,147 @@
                                Height="{Binding ActualHeight, ElementName=AdjustedPreviewLayer}"
                                AutomationProperties.Name="Adjusted paused video frame" />
                     </Canvas>
+                    <!-- Apple Photos–style crop rectangle overlay (visible on paused preview in Crop aspect-ratio group) -->
+                    <Canvas x:Name="CropPreviewOverlay"
+                            Panel.ZIndex="3"
+                            Visibility="Collapsed"
+                            SizeChanged="OnPreviewCropOverlaySizeChanged"
+                            ClipToBounds="True">
+                        <Path x:Name="CropShadePath"
+                              Fill="#99000000"
+                              IsHitTestVisible="False" />
+                        <Border x:Name="CropFrameBorder"
+                                BorderBrush="#FFFFFFFF"
+                                BorderThickness="1.25"
+                                Background="Transparent">
+                            <Grid>
+                                <!-- Rule-of-thirds subtle guides -->
+                                <Grid IsHitTestVisible="False">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Grid.RowSpan="3" BorderBrush="#66FFFFFF" BorderThickness="0,0,0.75,0" />
+                                    <Border Grid.Column="1" Grid.RowSpan="3" BorderBrush="#66FFFFFF" BorderThickness="0,0,0.75,0" />
+                                    <Border Grid.Row="0" Grid.ColumnSpan="3" BorderBrush="#66FFFFFF" BorderThickness="0,0,0,0.75" />
+                                    <Border Grid.Row="1" Grid.ColumnSpan="3" BorderBrush="#66FFFFFF" BorderThickness="0,0,0,0.75" />
+                                </Grid>
+                                <Thumb x:Name="CropMoveThumb"
+                                       Tag="MOVE"
+                                       Cursor="SizeAll"
+                                       Opacity="0"
+                                       Background="Transparent"
+                                       DragStarted="OnCropHandleDragStarted"
+                                       DragDelta="OnCropHandleDragDelta"
+                                       DragCompleted="OnCropHandleDragCompleted"
+                                       AutomationProperties.Name="Move crop region" />
+                            </Grid>
+                        </Border>
+                        <!-- High-contrast L-shaped corner grips -->
+                        <Thumb x:Name="CropHandleTopLeft" Tag="TL" Width="22" Height="22" Cursor="SizeNWSE"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Top-left crop handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Path Data="M 1.5,18 L 1.5,1.5 L 18,1.5" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        <Path Data="M 1.5,18 L 1.5,1.5 L 18,1.5" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <Thumb x:Name="CropHandleTopRight" Tag="TR" Width="22" Height="22" Cursor="SizeNESW"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Top-right crop handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Path Data="M 4,1.5 L 20.5,1.5 L 20.5,18" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        <Path Data="M 4,1.5 L 20.5,1.5 L 20.5,18" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <Thumb x:Name="CropHandleBottomLeft" Tag="BL" Width="22" Height="22" Cursor="SizeNESW"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Bottom-left crop handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Path Data="M 1.5,4 L 1.5,20.5 L 18,20.5" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        <Path Data="M 1.5,4 L 1.5,20.5 L 18,20.5" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <Thumb x:Name="CropHandleBottomRight" Tag="BR" Width="22" Height="22" Cursor="SizeNWSE"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Bottom-right crop handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Path Data="M 4,20.5 L 20.5,20.5 L 20.5,4" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        <Path Data="M 4,20.5 L 20.5,20.5 L 20.5,4" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <!-- High-contrast midpoint edge grips -->
+                        <Thumb x:Name="CropHandleTop" Tag="T" Width="28" Height="12" Cursor="SizeNS"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Top crop edge handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Line X1="4" Y1="6" X2="24" Y2="6" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Line X1="4" Y1="6" X2="24" Y2="6" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <Thumb x:Name="CropHandleBottom" Tag="B" Width="28" Height="12" Cursor="SizeNS"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Bottom crop edge handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Line X1="4" Y1="6" X2="24" Y2="6" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Line X1="4" Y1="6" X2="24" Y2="6" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <Thumb x:Name="CropHandleLeft" Tag="L" Width="12" Height="28" Cursor="SizeWE"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Left crop edge handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Line X1="6" Y1="4" X2="6" Y2="24" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Line X1="6" Y1="4" X2="6" Y2="24" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                        <Thumb x:Name="CropHandleRight" Tag="R" Width="12" Height="28" Cursor="SizeWE"
+                               DragStarted="OnCropHandleDragStarted" DragDelta="OnCropHandleDragDelta" DragCompleted="OnCropHandleDragCompleted"
+                               AutomationProperties.Name="Right crop edge handle">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Grid Background="Transparent">
+                                        <Line X1="6" Y1="4" X2="6" Y2="24" Stroke="#99000000" StrokeThickness="5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        <Line X1="6" Y1="4" X2="6" Y2="24" Stroke="#FFFFFFFF" StrokeThickness="3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                    </Grid>
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                    </Canvas>
                 </Grid>
             </Border>
 
@@ -200,22 +341,37 @@
                     AutomationProperties.Name="Open a video to start editing"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch">
-                <StackPanel HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            Margin="24,16"
-                            IsHitTestVisible="False">
-                    <TextBlock Text="&#xE714;"
-                               FontFamily="{StaticResource Font.Icons}"
-                               FontSize="30"
-                               Foreground="{DynamicResource Brush.TextSecondary}"
-                               HorizontalAlignment="Center"
-                               Margin="0,0,0,14" />
-                    <TextBlock Text="Open a video to start editing"
-                               Style="{StaticResource Text.EmptyHeadline}"
-                               Margin="0,0,0,6" />
-                    <TextBlock Text="Click or drop a video file to start the project."
-                               Style="{StaticResource Text.EmptySubtitle}" />
-                </StackPanel>
+                <Grid>
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="24,16"
+                                IsHitTestVisible="False">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsInitialVideoLoading, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                        <Setter Property="Visibility" Value="Hidden" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="&#xE714;"
+                                   FontFamily="{StaticResource Font.Icons}"
+                                   FontSize="30"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,14" />
+                        <TextBlock Text="Open a video to start editing"
+                                   Style="{StaticResource Text.EmptyHeadline}"
+                                   Margin="0,0,0,6" />
+                        <TextBlock Text="Click or drop a video file to start the project."
+                                   Style="{StaticResource Text.EmptySubtitle}" />
+                    </StackPanel>
+                    <Control x:Name="EmptyPreviewLoadingDots"
+                             Style="{StaticResource Control.InitialLoadingOverlay}"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center" />
+                </Grid>
             </Border>
             <TextBlock x:Name="AdjustedPreviewNotice" Visibility="Collapsed" IsHitTestVisible="False"
                        HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,3"
@@ -276,53 +432,61 @@
                                 </StackPanel>
                             </RadioButton>
 
-                            <RadioButton x:Name="TabAudio"
-                                         GroupName="EditorSection"
-                                         Style="{StaticResource RadioButton.SegmentOption}"
-                                         Checked="OnSegmentChecked"
-                                         Tag="1"
-                                         AutomationProperties.Name="Audio">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE767;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
-                                    <TextBlock Text="Audio" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </RadioButton>
+                            <Border x:Name="TabAudioCursorHost" Style="{StaticResource Border.DisabledCursorHost}">
+                                <RadioButton x:Name="TabAudio"
+                                             GroupName="EditorSection"
+                                             Style="{StaticResource RadioButton.SegmentOption}"
+                                             Checked="OnSegmentChecked"
+                                             Tag="1"
+                                             AutomationProperties.Name="Audio">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE767;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                        <TextBlock Text="Audio" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </Border>
 
-                            <RadioButton x:Name="TabAdjust"
-                                         GroupName="EditorSection"
-                                         Style="{StaticResource RadioButton.SegmentOption}"
-                                         Checked="OnSegmentChecked"
-                                         Tag="2"
-                                         AutomationProperties.Name="Adjust">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE9E9;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
-                                    <TextBlock Text="Adjust" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </RadioButton>
+                            <Border x:Name="TabAdjustCursorHost" Style="{StaticResource Border.DisabledCursorHost}">
+                                <RadioButton x:Name="TabAdjust"
+                                             GroupName="EditorSection"
+                                             Style="{StaticResource RadioButton.SegmentOption}"
+                                             Checked="OnSegmentChecked"
+                                             Tag="2"
+                                             AutomationProperties.Name="Adjust">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE9E9;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                        <TextBlock Text="Adjust" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </Border>
 
-                            <RadioButton x:Name="TabFilters"
-                                         GroupName="EditorSection"
-                                         Style="{StaticResource RadioButton.SegmentOption}"
-                                         Checked="OnSegmentChecked"
-                                         Tag="3"
-                                         AutomationProperties.Name="Filters">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE790;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
-                                    <TextBlock Text="Filters" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </RadioButton>
+                            <Border x:Name="TabFiltersCursorHost" Style="{StaticResource Border.DisabledCursorHost}">
+                                <RadioButton x:Name="TabFilters"
+                                             GroupName="EditorSection"
+                                             Style="{StaticResource RadioButton.SegmentOption}"
+                                             Checked="OnSegmentChecked"
+                                             Tag="3"
+                                             AutomationProperties.Name="Filters">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE790;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                        <TextBlock Text="Filters" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </Border>
 
-                            <RadioButton x:Name="TabCrop"
-                                         GroupName="EditorSection"
-                                         Style="{StaticResource RadioButton.SegmentOption}"
-                                         Checked="OnSegmentChecked"
-                                         Tag="4"
-                                         AutomationProperties.Name="Crop">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE7A8;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
-                                    <TextBlock Text="Crop" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </RadioButton>
+                            <Border x:Name="TabCropCursorHost" Style="{StaticResource Border.DisabledCursorHost}">
+                                <RadioButton x:Name="TabCrop"
+                                             GroupName="EditorSection"
+                                             Style="{StaticResource RadioButton.SegmentOption}"
+                                             Checked="OnSegmentChecked"
+                                             Tag="4"
+                                             AutomationProperties.Name="Crop">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE7A8;" Style="{StaticResource Text.IconGlyph}" Margin="0,0,6,0" />
+                                        <TextBlock Text="Crop" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </Border>
                         </UniformGrid>
                     </Grid>
                 </Border>
@@ -344,14 +508,17 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <ToggleButton x:Name="PlayPauseButton"
-                                          Grid.Column="0"
-                                          Style="{StaticResource Toggle.PlayPause}"
-                                          VerticalAlignment="Bottom"
-                                          Margin="0,0,16,15"
-                                          Click="OnPlayPauseClick"
-                                          AutomationProperties.Name="Play or pause video"
-                                          ToolTip="Play / Pause" />
+                            <Border x:Name="PlayPauseCursorHost"
+                                    Grid.Column="0"
+                                    VerticalAlignment="Bottom"
+                                    Margin="0,0,16,15"
+                                    Style="{StaticResource Border.DisabledCursorHost}">
+                                <ToggleButton x:Name="PlayPauseButton"
+                                              Style="{StaticResource Toggle.PlayPause}"
+                                              Click="OnPlayPauseClick"
+                                              AutomationProperties.Name="Play or pause video"
+                                              ToolTip="Play / Pause" />
+                            </Border>
 
                             <ScrollViewer x:Name="TimelineScrollViewer"
                                           Grid.Column="1"
@@ -446,11 +613,27 @@
                                             VerticalAlignment="Bottom"
                                             CornerRadius="8"
                                             Background="{DynamicResource Brush.FilmstripWell}">
-                                        <TextBlock Text="Open a video to preview the timeline"
-                                                   FontSize="12.5"
-                                                   Foreground="{DynamicResource Brush.TextMuted}"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
+                                        <Grid>
+                                            <TextBlock Text="Open a video to preview the timeline"
+                                                       FontSize="12.5"
+                                                       Foreground="{DynamicResource Brush.TextMuted}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsInitialVideoLoading, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                                                <Setter Property="Visibility" Value="Hidden" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <Control x:Name="EmptyTimelineLoadingDots"
+                                                     Style="{StaticResource Control.InitialLoadingOverlay}"
+                                                     HorizontalAlignment="Center"
+                                                     VerticalAlignment="Center" />
+                                        </Grid>
                                     </Border>
 
                                     <!-- Playhead scrubber (clamped strictly to the INSIDE edges of trim handles) -->
@@ -536,39 +719,44 @@
                                        AutomationProperties.Name="Timeline horizontal scrollbar" />
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="ZoomOutButton"
-                                        Style="{StaticResource Button.TimelineIcon}"
-                                        Margin="0,0,6,0"
-                                        Click="OnZoomOutClick"
-                                        ToolTip="Zoom out"
-                                        AutomationProperties.Name="Zoom out">
-                                    <TextBlock Text="&#xE71F;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
-                                </Button>
-                                <Button x:Name="ZoomInButton"
-                                        Style="{StaticResource Button.TimelineIcon}"
-                                        Margin="0,0,6,0"
-                                        Click="OnZoomInClick"
-                                        ToolTip="Zoom in"
-                                        AutomationProperties.Name="Zoom in">
-                                    <TextBlock Text="&#xE8A3;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
-                                </Button>
-                                <Button x:Name="AddVideoButton"
-                                        Style="{StaticResource Button.TimelineIcon}"
-                                        Margin="0,0,6,0"
-                                        IsEnabled="False"
-                                        Click="OnAddVideoClick"
-                                        ToolTip="Add video"
-                                        AutomationProperties.Name="Add video">
-                                    <TextBlock Text="&#xE710;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
-                                </Button>
-                                <Button x:Name="RemoveVideoButton"
-                                        Style="{StaticResource Button.TimelineIcon}"
-                                        Click="OnRemoveVideoClick"
-                                        IsEnabled="False"
-                                        ToolTip="Remove selected video"
-                                        AutomationProperties.Name="Remove selected video">
-                                    <TextBlock Text="&#xE74D;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
-                                </Button>
+                                <Border x:Name="ZoomOutCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
+                                    <Button x:Name="ZoomOutButton"
+                                            Style="{StaticResource Button.TimelineIcon}"
+                                            Click="OnZoomOutClick"
+                                            ToolTip="Zoom out"
+                                            AutomationProperties.Name="Zoom out">
+                                        <TextBlock Text="&#xE71F;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                    </Button>
+                                </Border>
+                                <Border x:Name="ZoomInCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
+                                    <Button x:Name="ZoomInButton"
+                                            Style="{StaticResource Button.TimelineIcon}"
+                                            Click="OnZoomInClick"
+                                            ToolTip="Zoom in"
+                                            AutomationProperties.Name="Zoom in">
+                                        <TextBlock Text="&#xE8A3;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                    </Button>
+                                </Border>
+                                <Border x:Name="AddVideoCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
+                                    <Button x:Name="AddVideoButton"
+                                            Style="{StaticResource Button.TimelineIcon}"
+                                            IsEnabled="False"
+                                            Click="OnAddVideoClick"
+                                            ToolTip="Add video"
+                                            AutomationProperties.Name="Add video">
+                                        <TextBlock Text="&#xE710;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                    </Button>
+                                </Border>
+                                <Border x:Name="RemoveVideoCursorHost" Style="{StaticResource Border.DisabledCursorHost}">
+                                    <Button x:Name="RemoveVideoButton"
+                                            Style="{StaticResource Button.TimelineIcon}"
+                                            Click="OnRemoveVideoClick"
+                                            IsEnabled="False"
+                                            ToolTip="Remove selected video"
+                                            AutomationProperties.Name="Remove selected video">
+                                        <TextBlock Text="&#xE74D;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                    </Button>
+                                </Border>
                             </StackPanel>
                         </Grid>
                     </Grid>
@@ -776,30 +964,50 @@
 
                     <!-- 5. CROP PANEL -->
                     <StackPanel x:Name="CropToolPanel" Visibility="Collapsed" VerticalAlignment="Center">
-                        <ScrollViewer x:Name="CropScrollViewer"
-                                      Style="{StaticResource ScrollViewer.ToolStrip}"
-                                      HorizontalAlignment="Center"
-                                      ScrollChanged="OnCropScrollChanged"
-                                      SizeChanged="OnCropLayoutChanged">
-                            <Grid x:Name="CropRowHost" Margin="4,4,4,6">
-                                <StackPanel x:Name="CropPresetsRow" Orientation="Horizontal" />
-                                <Canvas x:Name="CropOverlayCanvas" IsHitTestVisible="False">
-                                    <Border x:Name="CropSelectionOverlay"
-                                            CornerRadius="8"
-                                            Height="58"
-                                            Width="62"
-                                            BorderBrush="{DynamicResource Brush.CropSelectedBorder}"
-                                            BorderThickness="2"
-                                            Background="Transparent"
-                                            Canvas.Left="0"
-                                            Canvas.Top="0">
-                                        <Border.RenderTransform>
-                                            <TranslateTransform x:Name="CropOverlayTransform" X="0" />
-                                        </Border.RenderTransform>
-                                    </Border>
-                                </Canvas>
+                        <TextBlock x:Name="SelectedCropLabel"
+                                   Text=""
+                                   Opacity="0"
+                                   Height="18"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,6" />
+
+                        <!-- Group host: Transform (default) vs Aspect-ratio presets -->
+                        <Grid Margin="0,0,0,6">
+                            <Grid x:Name="CropTransformRowHost" HorizontalAlignment="Center" Margin="4,2,4,4">
+                                <StackPanel x:Name="CropTransformButtonsRow" Orientation="Horizontal" />
                             </Grid>
-                        </ScrollViewer>
+
+                            <ScrollViewer x:Name="CropPresetsScrollViewer"
+                                          Style="{StaticResource ScrollViewer.ToolStrip}"
+                                          Visibility="Collapsed"
+                                          HorizontalAlignment="Center"
+                                          ScrollChanged="OnCropScrollChanged"
+                                          SizeChanged="OnCropLayoutChanged">
+                                <StackPanel x:Name="CropPresetsRow"
+                                            Orientation="Horizontal"
+                                            Margin="4,2,4,4" />
+                            </ScrollViewer>
+                        </Grid>
+
+                        <controls:RulerSlider x:Name="CropRulerSlider"
+                                              Opacity="0"
+                                              IsHitTestVisible="False"
+                                              Minimum="-45"
+                                              Maximum="45"
+                                              Value="0"
+                                              TickStep="1"
+                                              MajorEveryTicks="15"
+                                              TickSpacing="12"
+                                              ValueSuffix=""
+                                              MaxWidth="640"
+                                              HorizontalAlignment="Stretch"
+                                              AccessibleLabel="Crop angle ruler"
+                                              ToolTip="Press 0 to reset this value."
+                                              KeyDown="OnCropRulerKeyDown"
+                                              ValueChanged="OnCropRulerValueChanged" />
                     </StackPanel>
                 </Grid>
             </Grid>
@@ -1204,6 +1412,135 @@
                         Click="OnSaveModalCancelClick"
                         ToolTip="Close"
                         AutomationProperties.Name="Close" />
+                </Grid>
+            </Border>
+        </Grid>
+        <!-- =============================================================== -->
+        <!-- USE CUSTOM VALUES MODAL POP-UP (opened when Crop Custom clicked)-->
+        <!-- =============================================================== -->
+        <Grid x:Name="CustomCropModalOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="105"
+              Background="{DynamicResource Brush.ModalScrim}"
+              MouseLeftButtonDown="OnCustomCropBackdropClick">
+            <Border x:Name="CustomCropModalCard"
+                    Width="400"
+                    CornerRadius="18"
+                    Background="{DynamicResource Brush.FloatingPanel}"
+                    BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                    BorderThickness="1"
+                    Padding="0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0.5,0.5"
+                    MouseLeftButtonDown="OnCustomCropCardClick">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="CustomCropModalCardScale" ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
+                <Grid>
+                    <StackPanel Margin="28,24,28,24">
+                        <TextBlock Text="REVICE EDITOR"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextMuted}"
+                                   Margin="0,0,0,3" />
+                        <TextBlock Text="Use Custom Values"
+                                   FontSize="22"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   Margin="0,0,0,20" />
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="92" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Units:"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <ComboBox x:Name="CustomCropUnitsCombo"
+                                      Grid.Column="1"
+                                      Style="{StaticResource ComboBox.ModalDropdown}"
+                                      SelectedIndex="0"
+                                      Width="Auto"
+                                      HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="Units">
+                                <ComboBoxItem Content="Ratio" />
+                                <ComboBoxItem Content="Pixels" />
+                                <ComboBoxItem Content="Inches" />
+                                <ComboBoxItem Content="Centimeters" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="92" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Width:"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBox x:Name="CustomCropWidthTextBox"
+                                     Grid.Column="1"
+                                     Height="32"
+                                     Padding="10,5"
+                                     FontSize="13"
+                                     VerticalContentAlignment="Center"
+                                     Background="{DynamicResource Brush.SegmentTrack}"
+                                     Foreground="{DynamicResource Brush.TextPrimary}"
+                                     BorderBrush="{DynamicResource Brush.OpenPillBorder}"
+                                     BorderThickness="1"
+                                     AutomationProperties.Name="Width" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,24">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="92" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Height:"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <TextBox x:Name="CustomCropHeightTextBox"
+                                     Grid.Column="1"
+                                     Height="32"
+                                     Padding="10,5"
+                                     FontSize="13"
+                                     VerticalContentAlignment="Center"
+                                     Background="{DynamicResource Brush.SegmentTrack}"
+                                     Foreground="{DynamicResource Brush.TextPrimary}"
+                                     BorderBrush="{DynamicResource Brush.OpenPillBorder}"
+                                     BorderThickness="1"
+                                     AutomationProperties.Name="Height" />
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="CustomCropCancelButton"
+                                    Style="{StaticResource Button.PillCancel}"
+                                    Content="Cancel"
+                                    Margin="0,0,10,0"
+                                    Click="OnCustomCropCancelClick"
+                                    AutomationProperties.Name="Cancel" />
+                            <Button x:Name="CustomCropSaveButton"
+                                    Style="{StaticResource Button.PillDone}"
+                                    Content="Save"
+                                    Click="OnCustomCropSaveClick"
+                                    AutomationProperties.Name="Save" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Button x:Name="CustomCropCloseButton"
+                            Style="{StaticResource Button.ModalClose}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,14,14,0"
+                            Panel.ZIndex="2"
+                            Click="OnCustomCropCancelClick"
+                            ToolTip="Close"
+                            AutomationProperties.Name="Close" />
                 </Grid>
             </Border>
         </Grid>

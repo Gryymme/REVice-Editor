@@ -94,6 +94,10 @@ public partial class MainWindow
     public event Action<CropCustomValues>? CustomCropValuesSaved;
     public event Action? CustomCropValuesCanceled;
 
+    /// <summary>Command and event hooks for the Crop tab Reset buttons.</summary>
+    public ICommand? ResetCropCommand { get; set; }
+    public event EventHandler? CropResetRequested;
+
     private bool _isClosingCustomCropModal;
     private bool _isHoveringGroupSwitch;
     private string? _hoveredGroupSwitchLabel;
@@ -167,6 +171,8 @@ public partial class MainWindow
             margin: new Thickness(0),
             onClick: (_, _) => SetCropToolGroup(CropToolGroup.AspectRatio, animate: true));
         CropTransformButtonsRow.Children.Add(switchBtn);
+
+        CropTransformButtonsRow.Children.Add(CreateCropResetButton(margin: new Thickness(10, 0, 0, 0)));
     }
 
     private void BuildCropPresets()
@@ -210,9 +216,78 @@ public partial class MainWindow
             margin: new Thickness(0),
             onClick: (_, _) => SetCropToolGroup(CropToolGroup.Transform, animate: true));
         CropPresetsRow.Children.Add(rotateSwitchBtn);
+
+        CropPresetsRow.Children.Add(CreateCropResetButton(margin: new Thickness(10, 0, 0, 0)));
     }
 
-    private static UIElement CreateCropGroupDivider(double leftMargin, double rightMargin)
+    internal static UIElement CreateResetIcon()
+    {
+        // Clean circular counter-clockwise reset arrow with single-barb arrowhead
+        var path = new Path
+        {
+            Width = 20,
+            Height = 20,
+            Stretch = Stretch.Uniform,
+            StrokeThickness = 1.6,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Data = Geometry.Parse("M 4.4,7.4 A 7.4,7.4 0 1 1 3.2,12.2 M 4.4,3.2 L 4.4,7.6 L 8.6,7.6")
+        };
+        path.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
+        {
+            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
+        });
+        return path;
+    }
+
+    private Button CreateCropResetButton(Thickness margin)
+    {
+        var btn = new Button
+        {
+            Style = (Style)FindResource("Button.AdjustCircleAction"),
+            Margin = margin,
+            ToolTip = "Reset",
+            Tag = "Reset",
+            Content = CreateResetIcon()
+        };
+        AutomationProperties.SetName(btn, "Reset crop");
+        btn.Click += (_, _) =>
+        {
+            if (ResetCropCommand?.CanExecute(null) == true)
+                ResetCropCommand.Execute(null);
+            CropResetRequested?.Invoke(this, EventArgs.Empty);
+        };
+        btn.MouseEnter += (_, _) =>
+        {
+            _isHoveringGroupSwitch = true;
+            _hoveredGroupSwitchLabel = "RESET";
+            UpdateCropLabelDisplay();
+        };
+        btn.MouseLeave += (_, _) =>
+        {
+            _isHoveringGroupSwitch = false;
+            _hoveredGroupSwitchLabel = null;
+            UpdateCropLabelDisplay();
+        };
+        btn.GotKeyboardFocus += (_, _) =>
+        {
+            _isHoveringGroupSwitch = true;
+            _hoveredGroupSwitchLabel = "RESET";
+            UpdateCropLabelDisplay();
+        };
+        btn.LostKeyboardFocus += (_, _) =>
+        {
+            _isHoveringGroupSwitch = false;
+            _hoveredGroupSwitchLabel = null;
+            UpdateCropLabelDisplay();
+        };
+        return btn;
+    }
+
+    internal static UIElement CreateCropGroupDivider(double leftMargin, double rightMargin)
     {
         var divider = new Border
         {
@@ -746,6 +821,19 @@ public partial class MainWindow
     }
 
     private bool CanEditCrop => _activeClip != null && _playbackItem != null;
+
+    private void ResetTimelineCrops()
+    {
+        if (!HasTimelineClips || _restoringHistory) return;
+        CancelCropGestures();
+        if (_clips.All(clip => clip.Crop == CropState.Default)) return;
+
+        RecordCurrentStateForUndo();
+        foreach (var clip in _clips)
+            clip.Crop = CropState.Default;
+        SyncCropControls();
+        RefreshAdjustedPreview();
+    }
 
     private void CommitCrop(CropState crop, bool syncControls = true)
     {

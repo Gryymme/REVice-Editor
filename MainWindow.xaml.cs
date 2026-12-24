@@ -110,6 +110,8 @@ public partial class MainWindow : Window
         FilterIntensitySlider.DragPreviewChanged += OnVideoRulerDragPreviewChanged;
         _adjustPreviewTimer.Tick += (_, _) => RefreshAdjustedPreview();
         _playbackTimer.Tick += OnPlaybackTick;
+        AdjustResetRequested += (_, _) => ResetAdjustEdits();
+        CropResetRequested += (_, _) => ResetTimelineCrops();
         BuildAdjustButtons();
         BuildFilterThumbnails();
         BuildCropUI();
@@ -996,6 +998,10 @@ public partial class MainWindow : Window
     // -------------------------------------------------------------------
     // Adjust Panel
     // -------------------------------------------------------------------
+    /// <summary>Command and event hooks for the Adjust tab Reset button.</summary>
+    public ICommand? ResetAdjustCommand { get; set; }
+    public event EventHandler? AdjustResetRequested;
+
     private void BuildAdjustButtons()
     {
         AdjustButtonsRow.Children.Clear();
@@ -1017,6 +1023,26 @@ public partial class MainWindow : Window
             btn.Checked += OnAdjustButtonChecked;
             AdjustButtonsRow.Children.Add(btn);
         }
+
+        // Decorative divider matching Crop + Reset action button
+        AdjustButtonsRow.Children.Add(CreateCropGroupDivider(leftMargin: 12, rightMargin: 12));
+
+        var resetBtn = new Button
+        {
+            Name = "AdjustResetButton",
+            Style = (Style)FindResource("Button.AdjustCircleAction"),
+            ToolTip = "Reset",
+            Tag = "Reset",
+            Content = CreateResetIcon()
+        };
+        AutomationProperties.SetName(resetBtn, "Reset adjustments");
+        resetBtn.Click += (_, _) =>
+        {
+            if (ResetAdjustCommand?.CanExecute(null) == true)
+                ResetAdjustCommand.Execute(null);
+            AdjustResetRequested?.Invoke(this, EventArgs.Empty);
+        };
+        AdjustButtonsRow.Children.Add(resetBtn);
     }
 
     private static UIElement CreateAdjustGlyph(string name)

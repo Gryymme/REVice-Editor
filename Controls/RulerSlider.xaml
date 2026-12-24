@@ -40,11 +40,12 @@
                    Typography.NumeralAlignment="Tabular"
                    HorizontalAlignment="Center"
                    VerticalAlignment="Top"
-                   Margin="0,1,0,0"
+                   Margin="0,0,0,0"
                    IsHitTestVisible="False" />
 
         <!-- Moving tick marks translated smoothly under the fixed center marker (no persistent labels) -->
         <Canvas x:Name="RulerTrackCanvas"
+                Panel.ZIndex="1"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Stretch"
                 IsHitTestVisible="False">
@@ -53,15 +54,16 @@
             </Canvas.RenderTransform>
         </Canvas>
 
-        <!-- Fixed center yellow value marker (never moves horizontally) -->
+        <!-- Fixed center yellow value marker (bottom aligned with tick baseline at y=52, taller than peak wave) -->
         <Border x:Name="CenterMarker"
+                Panel.ZIndex="2"
                 Width="2.5"
-                Height="24"
+                Height="28"
                 CornerRadius="1.25"
                 Background="{DynamicResource Brush.RulerMarker}"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Bottom"
-                Margin="0,0,0,4"
+                Margin="0,0,0,2"
                 IsHitTestVisible="False" />
     </Grid>
 </UserControl>

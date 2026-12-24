@@ -96,6 +96,18 @@ public partial class MainWindow
         SyncAdjustRuler();
     }
 
+    private void ResetAdjustEdits()
+    {
+        if (!HasTimelineClips || _restoringHistory) return;
+        AdjustRulerSlider.CancelDrag();
+        if (AdjustValues.Values.All(value => value == 0)) return;
+
+        RecordCurrentStateForUndo();
+        ResetProjectAdjustments();
+        CancelAdjustedFrame();
+        RefreshAdjustedPreview();
+    }
+
     private void RefreshAdjustedPreview()
     {
         UpdateFilterPreviewEffect();

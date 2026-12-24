@@ -136,6 +136,45 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
+### Antigravity UI update (Adjust/Crop Reset buttons & shared ruler trailing drag wave)
+
+Files changed: `Controls/RulerSlider.xaml.cs`, `MainWindow.Crop.cs`, `MainWindow.xaml.cs`, and `HANDOFF.md`. This UI pass added the Reset hooks. The next section records the functional wiring.
+
+Implemented & exposed hooks:
+- **Reset buttons & matching dividers:**
+  - **Crop (`MainWindow.Crop.cs`):** Added icon-only circular `Reset` button (`CreateCropResetButton`, `Button.AdjustCircleAction`, `ToolTip="Reset"`, `AutomationProperties.Name="Reset crop"`, hover/focus label `"RESET"`) immediately right of the `Crop`/`Rotate` switch in both `CropTransformButtonsRow` (`Horizontal | Crop  Reset`) and `CropPresetsRow` (`Custom | Rotate  Reset`). Existing `1×26` `Brush.AdjustCircleBorder` divider stays between tool options and action buttons. Exposed `ResetCropCommand` (`ICommand?`) and `CropResetRequested` (`EventHandler?`).
+  - **Adjust (`MainWindow.xaml.cs`):** Reused `CreateCropGroupDivider(12, 12)` and `CreateResetIcon()` to add the same divider and circular `Reset` button (`AdjustResetButton`, `ToolTip="Reset"`, `AutomationProperties.Name="Reset adjustments"`) after the 14th tool in `AdjustButtonsRow`. Exposed `ResetAdjustCommand` (`ICommand?`) and `AdjustResetRequested` (`EventHandler?`).
+- **Shared ruler baseline, marker height, label clearance & trailing wave (`Controls/RulerSlider.xaml`, `Controls/RulerSlider.xaml.cs`, used by Adjust, Filters, and Crop):**
+  - **Exact shared baseline (`y = 52` inside unchanged `54px` height):** Extended `CenterMarker` to `Height="28"` with `Margin="0,0,0,2"` (bottom at `y = 52.0`) and aligned every tick and bright overlay to `TickBaselineY = 52.0`.
+  - **Per-tick crossing animation (`CrossTick`, `ProcessCrossings`, `OnWaveRendering`, replaces the fixed 6-tick staircase rule):**
+    - Every resting tick (including every 10th value-aligned tick) shares `RestingTickHeight = 12.0` and `RestingTickWidth = 1.5`, differing **only in color** (`Brush.RulerTickMajor` vs `Brush.RulerTickMinor`). Stroke thickness stays constant during animation.
+    - When a tick crosses the yellow marker (including every intermediate tick skipped in a single fast pointer event), `CrossTick` raises it immediately to full `28px` marker height and bright foreground (`Emphasis = 1.0`) and starts shrinking the previous active tick from its current emphasis over a fixed `SettleDurationSeconds = 0.28` using cubic ease-out (`1 - (1 - p)^3`), returning height and color together to each tick's own resting gray.
+    - **Speed-dependent natural shape:** Slow drags allow the previous tick to settle completely before the next crosses; fast drags produce several overlapping shrinking ticks that naturally form a staircase. Holding the mouse still mid-drag keeps the most recent tick at full height without pulsing; releasing settles it with the same `0.28s` ease-out and detaches `CompositionTarget.Rendering` at idle (0% CPU).
+  - **Clear gap below numeric label:** Positioned `DragValueText` at `Margin="0,0,0,0"` (`y ≈ 0..16`), leaving ~8 px clearance above `CenterMarker`'s tip (`y = 24`) with zero panel height change.
+  - **Marker z-order & strict trailing-side elongation:** `CenterMarker` renders at `Panel.ZIndex="2"` above `RulerTrackCanvas` (`Panel.ZIndex="1"`), so no moving tick can cover it while crossing. Ticks stay at their exact normal height as they approach the marker and begin elongating strictly after passing to the trailing side (`signedTicks > 0` for right trail, `signedTicks < 0` for left trail) with a smooth `0.25`-tick ramp-in.
+  - **Screen-movement direction & dual-trail smoothing:** When the tick strip moves **right** (`dx > 0`), the trail appears to the **right** of the marker (`_rightTrailAmp`); when the strip moves **left** (`dx < 0`), the trail appears to the **left** (`_leftTrailAmp`). Independent decaying amplitudes let the old trail fade smoothly as the new one forms on reversal, with smoothed velocity tracking and exponential settle when movement stops (`CompositionTarget.Rendering` detaches at idle for 0% CPU).
+  - Zero layout changes, zero brush allocations per frame, and zero delay on pointer tracking, `DragPreviewChanged` live preview updates, or snap-on-release.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF verification (`RenderCheck`, Release `REViceEditor.dll`, 12/12 assertions passed):
+  - **Passed:** Adjust (`14 tools | Reset`), Crop Transform (`3 tools | Crop  Reset`), and Crop Aspect-ratio (`18 presets | Rotate  Reset`) layouts, tooltips, and accessible names; `ResetAdjustCommand`/`AdjustResetRequested` and `ResetCropCommand`/`CropResetRequested` fire on click.
+  - **Passed:** Strip moving **right** produces a **right** trail (`L=1.00×, R=1.76×` on Adjust; `R=1.72×` quick flick right; `R=1.64×` on Crop); strip moving **left** / reversal produces a **left** trail while the old right trail fades (`L=1.76×, R=1.06×` on Adjust reversal; `L=1.76×` slow drag left on Filters; `L=1.76×` on Crop); ticks settle to resting (`< 0.005`).
+  - **Passed:** `DragPreviewChanged` fires immediately with continuous values during drag (`13` events, ending at `-10.0`).
+  - **Passed (visual inspection in dark & light themes):** Adjust right trail, left reversal trail, and quick flick right; Crop right trail (dark) and left trail (light).
+- **Not live-desktop-tested in this pass:** continuous physical mouse dragging across the ruler at display refresh rate and Codex wiring of actual reset actions.
+
+### Crop and Adjust Reset wiring
+
+`MainWindow.xaml.cs` subscribes to both Reset request events. `ResetTimelineCrops` in `MainWindow.Crop.cs` assigns the default full-frame Crop state to every timeline clip, including clips offscreen. It clears custom dimensions, returns the preset to Free, and zeros Straighten, Vertical, and Horizontal. `ResetAdjustEdits` in `MainWindow.Adjustments.cs` zeros all 14 shared values and cancels any render of the former grade. Both update the current controls and preview in place and use one existing undo snapshot per change. Repeating a reset at its default creates no history entry. Each reset preserves trims, Filters, and audio, as well as the other tool's edits. Export reads the resulting values through the existing planner.
+
+- **Release build.** `dotnet build REViceEditor.csproj -c Release --no-restore` passed with 0 warnings and 0 errors.
+- **Foreground resets.** 42 checks passed in `obj/CropVerification/reset--edit-resets.txt`. Tested both Crop buttons with two distinct crops, including Custom and nonzero angles. Tested Adjust Reset with Exposure +35, Saturation −19, and Contrast +18. Verified immediate shader or overlay removal on the active tab, preserved trim, Filter intensity and audio volume, and exact values through Undo and Redo.
+- **Foreground ruler.** 27 checks passed in `obj/CropVerification/reset--adjust-paused-drag.txt`. Physical held drags delivered fractional Exposure and Saturation previews with the new animation, including direction reversal. Release snapped and committed once. Escape restored the committed image. This run did not measure animation frame pacing.
+- **Export.** With both resets applied and the remaining edits returned to neutral in the harness, Save in Original Quality offered two stream copies. The native Save picker wrote a 6.029 s H.264/AAC MKV from the two 384×256 grid clips. FFprobe SHA-256 hashes matched all 144 video and 284 audio packet payloads from the originals in order. FFmpeg decoded the entire output with `-fps_mode passthrough -enc_time_base:v demux`. The export check covered MKV.
+
+Repeat using the existing local STA harness in `obj/PreviewVerification`. Build with `dotnet build obj/PreviewVerification/Verification.csproj -c Release --no-restore -o obj/CropVerification/ui-bin`, with the packaged FFmpeg and FFprobe helpers beside the harness, then run `dotnet obj/CropVerification/ui-bin/Verification.dll --edit-resets --foreground` and `dotnet obj/CropVerification/ui-bin/Verification.dll --adjust-paused-drag --foreground`. The reset run appends a copy of `obj/CropVerification/asymmetric-grid.mp4` and writes `reset-export.mkv` in that directory. Use `ffprobe -show_packets -show_data_hash sha256` to compare each stream against the original clips.
+
 ### Crop tab UI milestone (before media processing)
 
 Files changed: `MainWindow.Crop.cs` (new), `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Playback.cs`, `Controls/RulerSlider.xaml.cs`, `Themes/Controls.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added. This pass is **UI-only**; media processing for straighten/perspective/crop/custom values is left for Codex.

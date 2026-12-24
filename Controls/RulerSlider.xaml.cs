@@ -64,6 +64,38 @@ public partial class RulerSlider : UserControl
     private double _dragStartValue;
     private double _liveValue;
 
+    // Per-tick crossing animation (each tick shrinks independently with fixed duration & easing, 0% idle CPU)
+    private sealed class TickVisual
+    {
+        public required Rectangle BaseTick { get; init; }
+        public required Rectangle BrightOverlay { get; init; }
+        public required ScaleTransform Scale { get; init; }
+        public required double BaseHeight { get; init; }
+        public required double X { get; init; }
+        public double Emphasis;
+        public bool IsShrinking;
+        public double ShrinkFrom;
+        public double ShrinkElapsed;
+    }
+    private readonly List<TickVisual> _tickVisuals = new();
+    private bool _isWaveLoopAttached;
+    private const double TickBaselineY = 52.0;    // Exact bottom of CenterMarker (Height=28, Margin.Bottom=2 inside Height=54)
+    private const double MarkerHeight = 28.0;
+    private const double MaxWaveTickHeight = 28.0;
+    private const double RestingTickHeight = 12.0; // Uniform resting height for every tick (including every 10th)
+    private const double RestingTickWidth = 1.5;   // Uniform stroke thickness for every tick
+    private const double SettleDurationSeconds = 0.28; // Fixed settling duration independent of drag speed
+    private int _activeTickIndex = -1;
+    private double _lastCrossingCoord;
+    private bool _hasLastCrossingCoord;
+    private long _lastWaveTimestamp;
+
+    public int ActiveTickIndex => _activeTickIndex;
+    public double CurrentWaveIntensity => _activeTickIndex >= 0 && _activeTickIndex < _tickVisuals.Count
+        ? _tickVisuals[_activeTickIndex].Emphasis
+        : (_tickVisuals.Count > 0 ? _tickVisuals.Max(tv => tv.Emphasis) : 0.0);
+    public double CurrentWaveDirection => 0.0;
+
     /// <summary>Current nearest whole-number drag readout visibility (for test/UI verification).</summary>
     public bool IsDragReadoutVisible => DragValueText.Visibility == Visibility.Visible;
 
@@ -125,6 +157,7 @@ public partial class RulerSlider : UserControl
     {
         InitializeComponent();
         Loaded += (_, _) => { RebuildScale(); PositionTrackForValue(Value, animate: false); };
+        Unloaded += (_, _) => StopWaveLoop();
         SizeChanged += (_, _) => { if (!_isDragging) PositionTrackForValue(Value, animate: false); };
         MouseLeftButtonDown += OnMouseDown;
         MouseMove += OnMouseMove;
@@ -206,6 +239,7 @@ public partial class RulerSlider : UserControl
         if (!_isDragging) return;
         _isDragging = false;
         DragValueText.Visibility = Visibility.Collapsed;
+        ReleaseActiveTickForSettle();
 
         double snapped = SnapValue(_liveValue);
         SetCurrentValue(ValueProperty, snapped);
@@ -218,6 +252,7 @@ public partial class RulerSlider : UserControl
         if (!_isDragging) return;
         _isDragging = false;
         DragValueText.Visibility = Visibility.Collapsed;
+        ReleaseActiveTickForSettle();
         PositionTrackForValue(Value, animate: true);
         ReleaseMouseCapture();
         DragPreviewChanged?.Invoke(null);
@@ -245,6 +280,8 @@ public partial class RulerSlider : UserControl
     {
         if (_isDragging) return;
         _isDragging = true;
+        _hasLastCrossingCoord = true;
+        _lastCrossingCoord = GetCurrentTickCoord(TrackTranslate.X);
         DragStarted?.Invoke();
     }
 
@@ -274,6 +311,7 @@ public partial class RulerSlider : UserControl
         // Clear dragging flag BEFORE ReleaseMouseCapture so LostMouseCapture does not cancel/revert!
         _isDragging = false;
         DragValueText.Visibility = Visibility.Collapsed;
+        ReleaseActiveTickForSettle();
         ReleaseMouseCapture();
 
         if (wasClick)
@@ -342,6 +380,7 @@ public partial class RulerSlider : UserControl
     private void RebuildScale()
     {
         RulerTrackCanvas.Children.Clear();
+        _tickVisuals.Clear();
         double step = Math.Max(0.0001, TickStep);
         double range = Maximum - Minimum;
         if (range <= 0) return;
@@ -354,25 +393,220 @@ public partial class RulerSlider : UserControl
         {
             double val = Minimum + (i * step);
             double x = i * spacing;
-            bool isMajor = (i % majorEvery == 0) || Math.Abs(val) < 0.0001;
+            // Tie prominent-tick spacing to ruler values (every tenth tick, including 0).
+            bool isMajor = (Math.Abs((int)Math.Round(val)) % majorEvery == 0);
 
-            double tickHeight = isMajor ? 16.0 : 12.0;
+            double tickWidth = RestingTickWidth;
+            double tickHeight = RestingTickHeight;
+            var scale = new ScaleTransform(1.0, 1.0);
+
             var tick = new Rectangle
             {
-                Width = isMajor ? 1.8 : 1.3,
+                Width = tickWidth,
                 Height = tickHeight,
                 RadiusX = 0.65,
                 RadiusY = 0.65,
-                IsHitTestVisible = false
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Point(0.5, 1.0),
+                RenderTransform = scale
             };
             tick.SetResourceReference(
                 Shape.FillProperty,
                 isMajor ? "Brush.RulerTickMajor" : "Brush.RulerTickMinor");
 
-            Canvas.SetLeft(tick, x - (tick.Width / 2.0));
-            Canvas.SetTop(tick, 50.0 - 6.0 - tickHeight);
+            var overlay = new Rectangle
+            {
+                Width = tickWidth,
+                Height = tickHeight,
+                RadiusX = 0.65,
+                RadiusY = 0.65,
+                Opacity = 0.0,
+                IsHitTestVisible = false,
+                RenderTransformOrigin = new Point(0.5, 1.0),
+                RenderTransform = scale
+            };
+            overlay.SetResourceReference(Shape.FillProperty, "Brush.TextPrimary");
+
+            double left = x - (tickWidth / 2.0);
+            double top = TickBaselineY - tickHeight;
+            Canvas.SetLeft(tick, left);
+            Canvas.SetTop(tick, top);
+            Canvas.SetLeft(overlay, left);
+            Canvas.SetTop(overlay, top);
+
             RulerTrackCanvas.Children.Add(tick);
+            RulerTrackCanvas.Children.Add(overlay);
+            _tickVisuals.Add(new TickVisual
+            {
+                BaseTick = tick,
+                BrightOverlay = overlay,
+                Scale = scale,
+                BaseHeight = tickHeight,
+                X = x
+            });
         }
+
+        _activeTickIndex = -1;
+        _hasLastCrossingCoord = false;
+    }
+
+    private double GetCurrentTickCoord(double trackX)
+    {
+        double width = ViewportGrid.ActualWidth;
+        double spacing = Math.Max(8.0, TickSpacing);
+        return ((width / 2.0) - trackX) / spacing;
+    }
+
+    private void CrossTick(int index)
+    {
+        if (index < 0 || index >= _tickVisuals.Count) return;
+        if (_activeTickIndex == index) return;
+
+        // Start shrinking the previous active tick from its current emphasis.
+        if (_activeTickIndex >= 0 && _activeTickIndex < _tickVisuals.Count)
+        {
+            var prev = _tickVisuals[_activeTickIndex];
+            if (prev.Emphasis > 0.001)
+            {
+                prev.IsShrinking = true;
+                prev.ShrinkFrom = prev.Emphasis;
+                prev.ShrinkElapsed = 0.0;
+            }
+        }
+
+        // Raise the newly crossed tick to full marker height & bright foreground immediately.
+        var tv = _tickVisuals[index];
+        tv.Emphasis = 1.0;
+        tv.IsShrinking = false;
+        tv.ShrinkFrom = 1.0;
+        tv.ShrinkElapsed = 0.0;
+        ApplyTickVisual(tv);
+
+        _activeTickIndex = index;
+        EnsureWaveLoop();
+    }
+
+    private void ReleaseActiveTickForSettle()
+    {
+        if (_activeTickIndex >= 0 && _activeTickIndex < _tickVisuals.Count)
+        {
+            var tv = _tickVisuals[_activeTickIndex];
+            if (tv.Emphasis > 0.001)
+            {
+                tv.IsShrinking = true;
+                tv.ShrinkFrom = tv.Emphasis;
+                tv.ShrinkElapsed = 0.0;
+                EnsureWaveLoop();
+            }
+        }
+        _activeTickIndex = -1;
+    }
+
+    private static void ApplyTickVisual(TickVisual tv)
+    {
+        double emphasis = Math.Clamp(tv.Emphasis, 0.0, 1.0);
+        double targetHeight = tv.BaseHeight + ((MaxWaveTickHeight - tv.BaseHeight) * emphasis);
+        tv.Scale.ScaleY = targetHeight / tv.BaseHeight;
+        tv.BrightOverlay.Opacity = emphasis;
+    }
+
+    private void ProcessCrossings(double newTrackX)
+    {
+        if (!_isDragging || _tickVisuals.Count == 0 || ViewportGrid.ActualWidth <= 0) return;
+
+        double newCoord = GetCurrentTickCoord(newTrackX);
+        if (!_hasLastCrossingCoord)
+        {
+            _lastCrossingCoord = newCoord;
+            _hasLastCrossingCoord = true;
+            return;
+        }
+
+        // Process EVERY integer tick crossed between _lastCrossingCoord and newCoord,
+        // even if a single pointer event jumped across multiple ticks.
+        if (newCoord > _lastCrossingCoord)
+        {
+            int first = (int)Math.Floor(_lastCrossingCoord) + 1;
+            int last = (int)Math.Floor(newCoord);
+            for (int idx = first; idx <= last; idx++)
+                CrossTick(idx);
+        }
+        else if (newCoord < _lastCrossingCoord)
+        {
+            int first = (int)Math.Ceiling(_lastCrossingCoord) - 1;
+            int last = (int)Math.Ceiling(newCoord);
+            for (int idx = first; idx >= last; idx--)
+                CrossTick(idx);
+        }
+
+        _lastCrossingCoord = newCoord;
+    }
+
+    private void EnsureWaveLoop()
+    {
+        if (_isWaveLoopAttached) return;
+        _isWaveLoopAttached = true;
+        _lastWaveTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnWaveRendering;
+    }
+
+    private void StopWaveLoop()
+    {
+        if (!_isWaveLoopAttached) return;
+        _isWaveLoopAttached = false;
+        CompositionTarget.Rendering -= OnWaveRendering;
+    }
+
+    private void OnWaveRendering(object? sender, EventArgs e)
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        double dt = Math.Clamp((double)(now - _lastWaveTimestamp) / System.Diagnostics.Stopwatch.Frequency, 0.001, 0.05);
+        _lastWaveTimestamp = now;
+
+        // Also check crossings in case TrackTranslate.X is animating on click/release.
+        if (_isDragging)
+            ProcessCrossings(TrackTranslate.X);
+
+        bool anyShrinking = false;
+        foreach (var tv in _tickVisuals)
+        {
+            if (!tv.IsShrinking) continue;
+            tv.ShrinkElapsed += dt;
+            double progress = Math.Clamp(tv.ShrinkElapsed / SettleDurationSeconds, 0.0, 1.0);
+            double eased = 1.0 - Math.Pow(1.0 - progress, 3.0);
+            tv.Emphasis = tv.ShrinkFrom * (1.0 - eased);
+            if (progress >= 1.0)
+            {
+                tv.Emphasis = 0.0;
+                tv.IsShrinking = false;
+            }
+            else
+            {
+                anyShrinking = true;
+            }
+            ApplyTickVisual(tv);
+        }
+
+        if (!anyShrinking && _activeTickIndex < 0 && !_isDragging)
+            StopWaveLoop();
+    }
+
+    /// <summary>Returns (ScaleY, Brightness) for ticks within ±maxTicks of the center marker (verification hook).</summary>
+    public List<(double SignedTick, double ScaleY, double Brightness)> GetTickWaveStates(double maxTicks = 7.0)
+    {
+        var result = new List<(double, double, double)>();
+        double width = ViewportGrid.ActualWidth;
+        if (width <= 0) return result;
+        double centerX = width / 2.0;
+        double spacing = Math.Max(8.0, TickSpacing);
+        double currentTrackX = TrackTranslate.X;
+        foreach (var tv in _tickVisuals)
+        {
+            double signedTicks = (tv.X + currentTrackX - centerX) / spacing;
+            if (Math.Abs(signedTicks) <= maxTicks)
+                result.Add((signedTicks, tv.Scale.ScaleY, tv.BrightOverlay.Opacity));
+        }
+        return result;
     }
 
     private void PositionTrackForValue(double value, bool animate)
@@ -389,6 +623,7 @@ public partial class RulerSlider : UserControl
         {
             TrackTranslate.BeginAnimation(TranslateTransform.XProperty, null);
             TrackTranslate.X = targetX;
+            ProcessCrossings(targetX);
             return;
         }
 

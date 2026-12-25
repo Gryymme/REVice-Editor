@@ -13,7 +13,7 @@ public partial class MainWindow
     private const double HistoryPillGap = 10.0;
     private const double HistoryPillSlotWidth = 75.0; // 2*34 + 1 divider + 2 margin + 4 padding
 
-    private sealed record ClipState(TimelineClip Clip, double TrimStart, double TrimEnd, REViceEditor.Export.CropState Crop);
+    private sealed record ClipState(TimelineClip Clip, double TrimStart, double TrimEnd, REViceEditor.Export.CropState Crop, double Speed);
 
     private sealed record EditorSnapshot(
         ClipState[] Clips,
@@ -40,7 +40,7 @@ public partial class MainWindow
 
     private EditorSnapshot CaptureSnapshot()
     {
-        var clips = _clips.Select(c => new ClipState(c, c.TrimStart, c.TrimEnd, c.Crop)).ToArray();
+        var clips = _clips.Select(c => new ClipState(c, c.TrimStart, c.TrimEnd, c.Crop, c.Speed)).ToArray();
         int selectedIndex = _selectedClip == null ? -1 : _clips.IndexOf(_selectedClip);
         return new EditorSnapshot(
             clips,
@@ -72,7 +72,7 @@ public partial class MainWindow
             if (!ReferenceEquals(a.Clips[i].Clip, b.Clips[i].Clip) ||
                 Math.Abs(a.Clips[i].TrimStart - b.Clips[i].TrimStart) > 0.0001 ||
                 Math.Abs(a.Clips[i].TrimEnd - b.Clips[i].TrimEnd) > 0.0001 ||
-                a.Clips[i].Crop != b.Clips[i].Crop)
+                a.Clips[i].Crop != b.Clips[i].Crop || a.Clips[i].Speed != b.Clips[i].Speed)
                 return false;
         }
 
@@ -127,6 +127,9 @@ public partial class MainWindow
         foreach (var s in _redoStack)
             foreach (var c in s.Clips) live.Add(c.Clip);
 
+        foreach (var clip in _speedPreviewCache.Where(clip => !live.Contains(clip)).ToArray())
+            DisposeSpeedPreview(clip);
+
         // Dispose any clip cached in _thumbnailCache that is no longer referenced anywhere.
         var toDispose = _thumbnailCache.Where(c => !live.Contains(c)).ToArray();
         foreach (var clip in toDispose)
@@ -137,6 +140,8 @@ public partial class MainWindow
     {
         if (UndoButton != null) UndoButton.IsEnabled = _undoStack.Count > 0;
         if (RedoButton != null) RedoButton.IsEnabled = _redoStack.Count > 0;
+        if (MenuUndoButton != null) MenuUndoButton.IsEnabled = _undoStack.Count > 0;
+        if (MenuRedoButton != null) MenuRedoButton.IsEnabled = _redoStack.Count > 0;
     }
 
     private void OnUndoClick(object sender, RoutedEventArgs e) => Undo();
@@ -173,6 +178,8 @@ public partial class MainWindow
             CancelStripScrub();
             CancelAudioChannelPreview();
             CancelCropGestures();
+            CloseAdjustSpeedModal(animate: false);
+            CancelAudioVolumeEdit();
             if (OnlyFiltersChanged(snapshot, current))
             {
                 AdjustRulerSlider.CancelDrag();
@@ -183,7 +190,10 @@ public partial class MainWindow
                 return;
             }
 
-            SetPreviewPlaying(false);
+            bool speedChanged = snapshot.Clips.Any(state => state.Clip.Speed != state.Speed);
+            SetPreviewPlaying(false, capturePosition: speedChanged && _isPlaying);
+            var anchorClip = speedChanged && _clips.Count > 0 ? ClipAt(_editedPlayhead) : null;
+            double anchorTime = anchorClip?.SourceTime(_editedPlayhead) ?? 0;
             _trimDragHandle?.CancelDrag();
             _playheadThumb?.CancelDrag();
             AdjustRulerSlider.CancelDrag();
@@ -203,6 +213,7 @@ public partial class MainWindow
                 state.Clip.TrimStart = state.TrimStart;
                 state.Clip.TrimEnd = state.TrimEnd;
                 state.Clip.Crop = state.Crop;
+                state.Clip.Speed = state.Speed;
                 _clips.Add(state.Clip);
             }
 
@@ -219,7 +230,7 @@ public partial class MainWindow
             _isAnimatingMute = true;
             AudioVolumeSlider.BeginAnimation(RangeBase.ValueProperty, null);
             AudioVolumeSlider.Value = snapshot.AudioVolume;
-            AudioVolumeText.Text = $"{Math.Round(snapshot.AudioVolume):0}%";
+            AudioVolumeText.Text = $"{snapshot.AudioVolume:0.##}%";
             _isAnimatingMute = false;
 
             _selectedAudioChannelIndex = Math.Clamp(snapshot.AudioChannelIndex, 0, 2);
@@ -272,6 +283,7 @@ public partial class MainWindow
             else if (sameOrder)
             {
                 RecalculateClipStarts();
+                if (anchorClip != null) _editedPlayhead = anchorClip.EditedTime(anchorTime);
                 ApplyStaticPreviewState(isEmpty: false);
                 _editedPlayhead = Math.Clamp(_editedPlayhead, 0, TimelineDuration);
                 UpdateTimelineScale();

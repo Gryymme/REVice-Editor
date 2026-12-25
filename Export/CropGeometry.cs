@@ -47,10 +47,28 @@ internal readonly record struct CropRegion(double X, double Y, double Width, dou
 
 internal sealed record CropState(string Preset, CropRegion Region, double? Ratio = null,
     double Straighten = 0, double Vertical = 0, double Horizontal = 0,
-    string Unit = "Ratio", string CustomWidth = "", string CustomHeight = "")
+    string Unit = "Ratio", string CustomWidth = "", string CustomHeight = "",
+    int QuarterTurns = 0, bool Mirrored = false)
 {
     internal static readonly CropState Default = new("FREE", CropRegion.Full);
-    internal bool IsEdited => Region != CropRegion.Full || Straighten != 0 || Vertical != 0 || Horizontal != 0;
+    internal bool SwapsAxes => QuarterTurns % 2 != 0;
+    internal bool IsEdited => Region != CropRegion.Full || Straighten != 0 || Vertical != 0 || Horizontal != 0 ||
+        QuarterTurns != 0 || Mirrored;
+    internal double? InDisplayAxes(double? ratio) => SwapsAxes && ratio is { } r ? 1 / r : ratio;
+
+    // Crop coordinates stay in the pre-orientation image so repeated turns are lossless.
+    internal CropRegion DisplayRegion => Mirror(Rotate(Region, QuarterTurns));
+    internal CropRegion ToSourceRegion(CropRegion display) => Rotate(Mirror(display), (4 - QuarterTurns) % 4);
+
+    private CropRegion Mirror(CropRegion r) => Mirrored ? r with { X = Math.Max(0, 1 - r.Right) } : r;
+
+    private static CropRegion Rotate(CropRegion r, int turns) => turns switch
+    {
+        1 => new(r.Y, Math.Max(0, 1 - r.Right), r.Height, r.Width),
+        2 => new(Math.Max(0, 1 - r.Right), Math.Max(0, 1 - r.Bottom), r.Width, r.Height),
+        3 => new(Math.Max(0, 1 - r.Bottom), r.X, r.Height, r.Width),
+        _ => r
+    };
 
     internal double Angle(string name) => name switch
     {
@@ -147,6 +165,18 @@ internal static class CropGeometry
         return result;
     }
 
+    internal static Projection InverseOrientation(CropState crop)
+    {
+        var turn = crop.QuarterTurns switch
+        {
+            1 => new Projection(0, -1, 1, 1, 0, 0, 0, 0, 1),
+            2 => new Projection(-1, 0, 1, 0, -1, 1, 0, 0, 1),
+            3 => new Projection(0, 1, 0, -1, 0, 1, 0, 0, 1),
+            _ => Projection.Identity
+        };
+        return crop.Mirrored ? turn * new Projection(-1, 0, 1, 0, 1, 0, 0, 0, 1) : turn;
+    }
+
     internal static string Compose(string grade, CropState? crop)
     {
         if (crop == null || !crop.IsEdited) return grade;
@@ -172,6 +202,13 @@ internal static class CropGeometry
             stages.Add($"crop=w='max(1,round(iw*{N(rect.Width)}))':h='max(1,round(ih*{N(rect.Height)}))':" +
                 $"x='round(iw*{N(Math.Max(0, rect.X))})':y='round(ih*{N(Math.Max(0, rect.Y))})':exact=1");
         }
+        switch (crop.QuarterTurns)
+        {
+            case 1: stages.Add("transpose=cclock"); break;
+            case 2: stages.Add("hflip,vflip"); break;
+            case 3: stages.Add("transpose=clock"); break;
+        }
+        if (crop.Mirrored) stages.Add("hflip");
         return string.Join(',', stages);
     }
 
@@ -185,6 +222,7 @@ internal static class CropGeometry
         if (sar > 0) width = (int)Math.Round(width * (turned ? 1 / sar : sar), MidpointRounding.AwayFromZero);
         width = Math.Max(1, (int)Math.Floor(width * crop.Region.Width + .5));
         height = Math.Max(1, (int)Math.Floor(height * crop.Region.Height + .5));
+        if (crop.SwapsAxes) (width, height) = (height, width);
         return (width + width % 2, height + height % 2);
     }
 }

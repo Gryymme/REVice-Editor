@@ -17,10 +17,11 @@ internal readonly record struct Packet(int Track, double Time, long Size, bool K
 internal sealed record ExportChapter(double Start, double End, string Title);
 internal sealed record SourceInfo(string Path, double Duration, double Start, long Bytes, long LastWriteTicks, TrackInfo[] Tracks, ExportChapter[] Chapters);
 internal sealed record SourceCut(SourceInfo Source, double In, double Out, bool Whole, Packet[]? Packets, string AdjustFilter = "",
-    string Look = FilterLooks.Original, double LookIntensity = 100, CropState? Crop = null)
+    string Look = FilterLooks.Original, double LookIntensity = 100, CropState? Crop = null, double Speed = 1)
 {
     internal string VideoFilter => FilterLooks.Combine(CropGeometry.Compose(AdjustFilter, Crop), Look, LookIntensity);
-    public double Length => Out - In;
+    public double SourceLength => Out - In;
+    public double Length => SourceLength / Speed;
     private Dictionary<int, (bool Copy, long Size)>? _trackCuts;
     public IEnumerable<Packet> Retained(int track) => (Packets ?? []).Where(p => p.Track == track &&
         p.Time - Source.Start >= In - ExportPlanner.TimeTolerance &&
@@ -65,7 +66,31 @@ internal static class ExportTools
     private static string Tool(string name) => Path.Combine(AppContext.BaseDirectory, name + ".exe");
     internal static bool FfmpegAvailable => File.Exists(Tool("ffmpeg"));
     internal static bool Available => FfmpegAvailable && File.Exists(Tool("ffprobe"));
+    private static bool? _hasRubberBand;
     internal static string Number(double value) => value.ToString("0.#########", CultureInfo.InvariantCulture);
+
+    internal static IEnumerable<string> TempoFilters(double speed)
+    {
+        if (speed == 1) return [];
+        int stages = (int)Math.Ceiling(Math.Abs(Math.Log2(speed)));
+        double factor = Math.Clamp(Math.Pow(speed, 1.0 / stages), .5, 2);
+        return Enumerable.Repeat($"atempo={Number(factor)}", stages);
+    }
+
+    internal static async Task<string[]> AudioTempoFiltersAsync(double speed, bool flushTail, CancellationToken token)
+    {
+        if (speed is < .5 or > 2)
+        {
+            _hasRubberBand ??= (await RunAsync("ffmpeg", ["-hide_banner", "-filters"], token)
+                .ConfigureAwait(false)).Contains(" rubberband ", StringComparison.Ordinal);
+            if (_hasRubberBand == true)
+            {
+                string tempo = $"rubberband=tempo={Number(speed)}:window=short:transients=smooth:channels=together";
+                return flushTail ? [$"apad=pad_dur={Number(Math.Max(.1, .025 * speed))}", tempo] : [tempo];
+            }
+        }
+        return [.. TempoFilters(speed)];
+    }
     private static double Parse(string? value) => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) ? result : 0;
     private static double ReadChapterTime(JsonElement chapter, string name) =>
         double.TryParse(Read(chapter, name), NumberStyles.Float, CultureInfo.InvariantCulture, out double result) ? result : double.NaN;
@@ -124,6 +149,9 @@ internal static class ExportTools
     internal static Task<byte[]> RenderCapturedFilterTilesAsync(byte[] square, CancellationToken token) =>
         RenderPipedBitmapAsync(square, ["-f", "image2pipe", "-c:v", "bmp"],
             FilterTileGraph("scale=out_color_matrix=bt709:out_range=limited,format=yuv444p,setparams=colorspace=bt709:range=limited"), token);
+
+    internal static Task<byte[]> RenderCapturedPhotoAsync(byte[] frame, string graph, CancellationToken token) =>
+        RenderPipedBitmapAsync(frame, ["-f", "image2pipe", "-c:v", "bmp"], ["-vf", graph], token);
 
     private static string[] FilterTileGraph(string sourceGraph)
     {

@@ -102,6 +102,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        LoadSavedHistory();
         AdjustRulerSlider.DragThreshold = 0;
         AdjustRulerSlider.DragStarted += () => OnVideoRulerDragStarted(filterIntensity: false);
         AdjustRulerSlider.DragPreviewChanged += OnVideoRulerDragPreviewChanged;
@@ -112,6 +113,8 @@ public partial class MainWindow : Window
         _playbackTimer.Tick += OnPlaybackTick;
         AdjustResetRequested += (_, _) => ResetAdjustEdits();
         CropResetRequested += (_, _) => ResetTimelineCrops();
+        MirrorVideoRequested += (_, _) => ChangeClipOrientation(rotate: false);
+        RotateVideoRequested += (_, _) => ChangeClipOrientation(rotate: true);
         BuildAdjustButtons();
         BuildFilterThumbnails();
         BuildCropUI();
@@ -148,6 +151,13 @@ public partial class MainWindow : Window
         UpdateStatusTextBounds();
         UpdateTrimVisuals();
         UpdateCropOverlay(animate: false);
+        AlignTimelineLoadingDots();
+        if (MainMenuPopupOverlay.Visibility == Visibility.Visible)
+            PositionMainMenu();
+        if (SaveFrameModalOverlay.Visibility == Visibility.Visible)
+            UpdateSaveFrameFormatIndicator(animate: false);
+        if (AdjustSpeedModalOverlay.Visibility == Visibility.Visible)
+            UpdateAdjustSpeedPresetIndicator(animate: false);
         HookPlayheadThumbEvents();
     }
 
@@ -215,6 +225,8 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         SaveWindowState();
+        _frameCaptureJob?.Cancel();
+        _frameCaptureJob = null;
         _timestampFadeTimer.Stop();
         CancelExportInspection();
         ClosePreviewPlayback();
@@ -225,6 +237,10 @@ public partial class MainWindow : Window
     /// <summary>Supports Windows two-finger touchpad horizontal swipes (WM_MOUSEHWHEEL) over the zoomed timeline.</summary>
     private IntPtr OnWindowMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        const int settingChange = 0x001A;
+        if (msg == settingChange && Application.Current is App app)
+            Dispatcher.BeginInvoke(app.RefreshSystemAppearance);
+
         if (msg == WmMouseHWheel && TimelineScrollViewer.ScrollableWidth > 0 && TimelineScrollViewer.IsMouseOver)
         {
             short tilt = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
@@ -256,6 +272,13 @@ public partial class MainWindow : Window
         UpdateStatusTextBounds();
         UpdateTrimVisuals();
         UpdateCropOverlay(animate: false);
+        AlignTimelineLoadingDots();
+        if (MainMenuPopupOverlay.Visibility == Visibility.Visible)
+            PositionMainMenu();
+        if (SaveFrameModalOverlay.Visibility == Visibility.Visible)
+            UpdateSaveFrameFormatIndicator(animate: false);
+        if (AdjustSpeedModalOverlay.Visibility == Visibility.Visible)
+            UpdateAdjustSpeedPresetIndicator(animate: false);
         if (SaveVideoModalOverlay.Visibility == Visibility.Visible)
         {
             UpdateSaveQualityIndicator(animate: false);
@@ -272,14 +295,15 @@ public partial class MainWindow : Window
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
         bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt;
-        if (ctrl && !alt && (e.Key == Key.Z || e.Key == Key.Y))
+        bool redo = e.Key == Key.Y || (e.Key == Key.Z && shift);
+        if (ctrl && !alt && (redo || e.Key == Key.Z))
         {
-            if (CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
                 return;
             if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
                 return;
 
-            if (e.Key == Key.Y || shift)
+            if (redo)
                 Redo();
             else
                 Undo();
@@ -289,10 +313,11 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
         {
-            if (CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
             {
                 // Keep Space from toggling playback behind modal overlays.
-                var topModal = CustomCropModalOverlay.IsVisible ? CustomCropModalOverlay
+                var topModal = IsAdjustSpeedModalOpen ? AdjustSpeedModalOverlay : SaveFrameModalOverlay.IsVisible ? SaveFrameModalOverlay
+                    : CustomCropModalOverlay.IsVisible ? CustomCropModalOverlay
                     : SaveVideoModalOverlay.IsVisible ? SaveVideoModalOverlay : AddVideoModalOverlay;
                 if (!topModal.IsKeyboardFocusWithin)
                     e.Handled = true;
@@ -310,7 +335,22 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
-            // Dismiss the topmost active pop-up (Custom Crop -> Save Video -> Add Video) and consume Esc so main Cancel never runs.
+            // Dismiss the topmost active pop-up (Save Frame -> Adjust Speed -> Custom Crop -> Save Video -> Add Video -> Main Menu) and consume Esc so main Cancel never runs.
+            if (SaveFrameModalOverlay.Visibility == Visibility.Visible)
+            {
+                CloseSaveFrameModal(animate: true);
+                e.Handled = true;
+                return;
+            }
+            if (AdjustSpeedModalOverlay.Visibility == Visibility.Visible)
+            {
+                if (AdjustSpeedValueEditHost.Visibility == Visibility.Visible)
+                    CancelAdjustSpeedValueEdit();
+                else
+                    CloseAdjustSpeedModal(animate: true, canceled: true);
+                e.Handled = true;
+                return;
+            }
             if (CustomCropModalOverlay.Visibility == Visibility.Visible)
             {
                 CloseCustomCropModal(animate: true, canceled: true);
@@ -326,6 +366,14 @@ public partial class MainWindow : Window
             if (AddVideoModalOverlay.Visibility == Visibility.Visible)
             {
                 CloseAddVideoModal();
+                e.Handled = true;
+                return;
+            }
+            if (MainMenuPopupOverlay.Visibility == Visibility.Visible)
+            {
+                if (_isHistorySubmenuOpen) SetHistorySubmenuOpen(false, animate: true);
+                else if (_isAppearanceSubmenuOpen) SetAppearanceSubmenuOpen(false, animate: true);
+                else CloseMainMenu(animate: true);
                 e.Handled = true;
                 return;
             }
@@ -495,10 +543,8 @@ public partial class MainWindow : Window
 
     public void UpdateThemeToggleLabel()
     {
-        bool isLight = Application.Current is App app && app.IsLightThemeActive;
-        string nextLabel = isLight ? "Switch to dark mode" : "Switch to light mode";
-        AutomationProperties.SetName(ThemeToggleButton, nextLabel);
-        ThemeToggleButton.ToolTip = nextLabel;
+        AutomationProperties.SetName(ThemeToggleButton, "More options");
+        ThemeToggleButton.ToolTip = "More options";
     }
 
     private static readonly DependencyPropertyKey HasTimelineClipsPropertyKey =
@@ -539,6 +585,8 @@ public partial class MainWindow : Window
         DoneButton.IsEnabled = showClip;
         ZoomInButton.IsEnabled = showClip;
         ZoomOutButton.IsEnabled = showClip;
+        SpeedToggleButton.IsEnabled = showClip;
+        if (!showClip) CloseAdjustSpeedModal(animate: false);
         AddVideoButton.IsEnabled = showClip;
         TabAudio.IsEnabled = TabAdjust.IsEnabled = TabFilters.IsEnabled = TabCrop.IsEnabled = showClip;
         UpdateClipSelection();
@@ -949,10 +997,13 @@ public partial class MainWindow : Window
         double clamped = Math.Clamp(e.NewValue, 0.0, 100.0);
         if (AudioVolumeText != null)
         {
-            AudioVolumeText.Text = $"{Math.Round(clamped):0}%";
+            AudioVolumeText.Text = $"{clamped:0.##}%";
         }
-        UpdatePreviewAudioVolume();
-        if (_isAnimatingMute || _restoringHistory) return;
+        if (_isAnimatingMute || _restoringHistory)
+        {
+            UpdatePreviewAudioVolume();
+            return;
+        }
 
         if (_isLoaded && !_isVolumeDragging && Math.Abs(e.NewValue - e.OldValue) > 0.001)
         {
@@ -976,6 +1027,7 @@ public partial class MainWindow : Window
                 UpdateMuteAccessibilityAndIcon(muted: false, animate: true);
             }
         }
+        UpdatePreviewAudioVolume();
     }
 
     private void OnAudioChannelChecked(object sender, RoutedEventArgs e)
@@ -1398,7 +1450,7 @@ public partial class MainWindow : Window
     {
         if (_selectedClip != null)
         {
-            TrimSelected(true, _trimDragTime + (Mouse.GetPosition(TimelineHost).X - _trimDragX) / _filmstripScale);
+            TrimSelected(true, _trimDragTime + (Mouse.GetPosition(TimelineHost).X - _trimDragX) / SourceStripScale(_selectedClip));
             return;
         }
         double width = GetTimelineWidth();
@@ -1410,7 +1462,7 @@ public partial class MainWindow : Window
     {
         if (_selectedClip != null)
         {
-            TrimSelected(false, _trimDragTime + (Mouse.GetPosition(TimelineHost).X - _trimDragX) / _filmstripScale);
+            TrimSelected(false, _trimDragTime + (Mouse.GetPosition(TimelineHost).X - _trimDragX) / SourceStripScale(_selectedClip));
             return;
         }
         double width = GetTimelineWidth();

@@ -14,6 +14,7 @@ public partial class MainWindow
     private const string CannotOpenClip = "Couldn’t open this video. Check the file and codec.";
     private const string MissingCodecMessage = "Couldn’t play this video. Windows is missing a decoder.";
     private const string CompatibilityFailed = "Couldn’t play this MKV with compatible audio.";
+    private const string PreparingSpeedPreview = "Preparing speed preview…";
     private const int WindowsCodecNotFound = unchecked((int)0xC00D109B);
     private static readonly string[] SupportedVideoExtensions = [".mp4", ".mkv", ".mov"];
 
@@ -27,6 +28,9 @@ public partial class MainWindow
     private double _requestedPosition;
     private CancellationTokenSource? _compatiblePreviewJob;
     private CancellationTokenSource? _audioChannelPreviewJob;
+    private CancellationTokenSource? _speedPreviewJob;
+    private (double Rate, int Channels) _speedPreviewRequest;
+    private readonly LinkedList<TimelineClip> _speedPreviewCache = new();
     private bool _isPlaying;
     private bool _resumeAfterScrub;
     private bool _updatingPlayheadFromPlayback;
@@ -79,6 +83,8 @@ public partial class MainWindow
         _candidate = item;
         _appendCandidate = append && _clips.Count > 0;
         SetValue(IsInitialVideoLoadingPropertyKey, _clips.Count == 0);
+        if (_clips.Count == 0)
+            Dispatcher.BeginInvoke(AlignTimelineLoadingDots, DispatcherPriority.Loaded);
         StagePreviewClip(item);
         // Prime the left edge without competing with playback preparation for the entire strip.
         if (_candidate == item)
@@ -93,10 +99,10 @@ public partial class MainWindow
         clip.Open();
     }
 
-    private PreviewPlayback CreatePlayer(TimelineClip item)
+    private PreviewPlayback CreatePlayer(TimelineClip item, CompatiblePreview? speedCopy = null)
     {
-        var copy = GetPreviewCopyForChannelMode(item);
-        var clip = new PreviewPlayback(item.OriginalSource, copy);
+        var copy = speedCopy ?? GetPreviewCopyForChannelMode(item);
+        var clip = new PreviewPlayback(item.OriginalSource, copy) { Speed = item.Speed };
         ApplyAudioSettingsToPlayer(clip);
         clip.Opened += OnPreviewClipOpened;
         clip.Failed += OnPreviewClipFailed;
@@ -136,6 +142,11 @@ public partial class MainWindow
     {
         CancelAudioChannelPreview();
         if (_playbackItem is not { } item) return;
+        if (NeedsSpeedPreview(item))
+        {
+            SeekPreview(_editedPlayhead);
+            return;
+        }
 
         string mode = AudioChannelMode;
         if (mode == "Same as source")
@@ -174,18 +185,19 @@ public partial class MainWindow
 
     private void SwitchPlayerToCopy(TimelineClip item, CompatiblePreview? copy)
     {
+        if (NeedsSpeedPreview(item)) return;
         if (_activeClip != null && ReferenceEquals(_activeClip.ActivePreviewCopy, copy)) return;
         if (_loadingClip != null && ReferenceEquals(_loadingClip.ActivePreviewCopy, copy)) return;
 
         bool wasPlaying = _isPlaying;
         double position = _activeClip != null
             ? _activeClip.Position.TotalSeconds
-            : Math.Clamp(_editedPlayhead - item.Start + item.TrimStart, item.TrimStart, item.TrimEnd);
+            : item.SourceTime(_editedPlayhead);
         _requestedPosition = Math.Clamp(position, item.TrimStart, item.TrimEnd);
 
         ReleaseCurrentPlayer();
         _playbackItem = item;
-        var player = new PreviewPlayback(item.OriginalSource, copy);
+        var player = new PreviewPlayback(item.OriginalSource, copy) { Speed = item.Speed };
         ApplyAudioSettingsToPlayer(player);
         player.Opened += OnPreviewClipOpened;
         player.Failed += OnPreviewClipFailed;
@@ -249,9 +261,11 @@ public partial class MainWindow
         {
             _loadingClip = null;
             _activeClip = clip;
+            if (_playbackItem is { } playingItem) clip.Speed = playingItem.Speed;
             clip.View.Visibility = Visibility.Visible;
             if (_isPlaying) clip.Play();
             clip.Position = TimeSpan.FromSeconds(_requestedPosition);
+            if (PreviewStatusText.Text == PreparingSpeedPreview) SetPreviewStatus("");
             RefreshAdjustedPreview();
             return;
         }
@@ -405,10 +419,14 @@ public partial class MainWindow
 
     private void ReleaseCurrentPlayer()
     {
+        var speedJob = _speedPreviewJob;
+        _speedPreviewJob = null;
+        speedJob?.Cancel();
         ClearAdjustedPreview();
         ReleaseClip(ref _loadingClip);
         ReleaseClip(ref _activeClip);
         _playbackItem = null;
+        MenuSaveFrameButton.IsEnabled = false;
     }
 
     private void ReleaseClip(ref PreviewPlayback? slot)
@@ -463,6 +481,7 @@ public partial class MainWindow
     private void SetPreviewPlaying(bool playing, bool capturePosition = false)
     {
         if (playing && _adjustDragActive) return;
+        if (playing && _activeClip == null && _loadingClip == null && _speedPreviewJob == null) return;
         _isPlaying = playing;
         // A subsequent Pause keeps the retained picture until an aspect control is used again.
         if (playing && ActiveCropGroup == CropToolGroup.AspectRatio) _showCropPlaybackFrame = true;
@@ -476,9 +495,7 @@ public partial class MainWindow
             {
                 _activeClip.Play();
                 // WPF's first Play can reset a seek made while a newly opened clip was paused.
-                _activeClip.Position = TimeSpan.FromSeconds(Math.Clamp(
-                    _editedPlayhead - _playbackItem.Start + _playbackItem.TrimStart,
-                    _playbackItem.TrimStart, _playbackItem.TrimEnd));
+                _activeClip.Position = TimeSpan.FromSeconds(_playbackItem.SourceTime(_editedPlayhead));
             }
             _playbackTimer.Start();
         }
@@ -487,7 +504,7 @@ public partial class MainWindow
             _playbackTimer.Stop();
             _activeClip?.Pause();
             if (capturePosition && _activeClip is { } player && _playbackItem is { } clip)
-                SetPlayheadFromPlayback(clip.Start + Math.Clamp(player.Position.TotalSeconds - clip.TrimStart, 0, clip.Retained));
+                SetPlayheadFromPlayback(clip.EditedTime(player.Position.TotalSeconds));
             if (!_isDraggingPlayhead && !_timestampFadeTimer.IsEnabled)
                 HideTimestampBubbleImmediate();
         }
@@ -517,26 +534,104 @@ public partial class MainWindow
         if (_isPlaying && seconds >= TimelineDuration)
             SetPreviewPlaying(false);
         var item = ClipAt(seconds);
-        _requestedPosition = Math.Clamp(seconds - item.Start + item.TrimStart, item.TrimStart, item.TrimEnd);
-        if (_playbackItem == item)
+        _requestedPosition = item.SourceTime(seconds);
+        bool speedPreview = NeedsSpeedPreview(item);
+        int channels = SpeedPreviewChannels;
+        if (_playbackItem == item && _speedPreviewJob != null && _speedPreviewRequest == (item.Speed, channels))
+            return;
+        if (_playbackItem == item && (_activeClip ?? _loadingClip) is { } player &&
+            (speedPreview ? player.SourceRate == item.Speed && item.SpeedPreviewChannels == channels : player.SourceRate == 1))
         {
             ClearAdjustedPreview();
-            if (_activeClip != null) _activeClip.Position = TimeSpan.FromSeconds(_requestedPosition);
+            if (_activeClip != null)
+            {
+                _activeClip.Speed = item.Speed;
+                _activeClip.Position = TimeSpan.FromSeconds(_requestedPosition);
+            }
+            else if (_loadingClip != null)
+                _loadingClip.Speed = item.Speed;
             RefreshAdjustedPreview();
             return;
         }
         ReleaseCurrentPlayer();
         _playbackItem = item;
-        _loadingClip = CreatePlayer(item);
-        _loadingClip.Open();
+        if (!speedPreview)
+            OpenTimelinePlayer(item);
+        else if (item.SpeedPreview is { } copy && copy.SourceRate == item.Speed && item.SpeedPreviewChannels == channels)
+        {
+            _speedPreviewCache.Remove(item);
+            _speedPreviewCache.AddLast(item);
+            OpenTimelinePlayer(item, copy);
+        }
+        else if (CompatiblePreview.IsAvailable)
+            _ = PrepareSpeedPreviewAsync(item, item.Speed, channels);
+        else
+        {
+            SetPreviewPlaying(false);
+            SetPreviewStatus("FFmpeg is required to preview this speed.");
+        }
         RefreshFilterTiles();
+    }
+
+    private static bool NeedsSpeedPreview(TimelineClip item) => item.Speed is < .5 or > 2;
+    private int SpeedPreviewChannels => AudioChannelMode == "Mono" ? 1 : 2;
+
+    private void OpenTimelinePlayer(TimelineClip item, CompatiblePreview? speedCopy = null)
+    {
+        _loadingClip = CreatePlayer(item, speedCopy);
+        _loadingClip.Open();
+    }
+
+    private async Task PrepareSpeedPreviewAsync(TimelineClip item, double speed, int channels)
+    {
+        using var job = new CancellationTokenSource();
+        _speedPreviewJob = job;
+        _speedPreviewRequest = (speed, channels);
+        SetPreviewStatus(PreparingSpeedPreview);
+        try
+        {
+            var copy = await Task.Run(() => CompatiblePreview.PrepareSpeedAsync(item.OriginalSource.LocalPath, speed, channels, job.Token));
+            if (_speedPreviewJob != job)
+            {
+                copy.Dispose();
+                return;
+            }
+            DisposeSpeedPreview(item);
+            item.SpeedPreview = copy;
+            item.SpeedPreviewChannels = channels;
+            _speedPreviewCache.AddLast(item);
+            if (_speedPreviewCache.Count > 2)
+                DisposeSpeedPreview(_speedPreviewCache.First!.Value);
+            OpenTimelinePlayer(item, copy);
+        }
+        catch (OperationCanceledException) when (job.IsCancellationRequested) { }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+        {
+            if (_speedPreviewJob == job)
+            {
+                SetPreviewPlaying(false);
+                SetPreviewStatus("Couldn’t prepare this speed preview.");
+            }
+            Trace.TraceWarning("Speed preview failed: {0}", error.Message);
+        }
+        finally
+        {
+            if (_speedPreviewJob == job) _speedPreviewJob = null;
+        }
+    }
+
+    private void DisposeSpeedPreview(TimelineClip item)
+    {
+        _speedPreviewCache.Remove(item);
+        item.SpeedPreview?.Dispose();
+        item.SpeedPreview = null;
     }
 
     private void OnPlaybackTick(object? sender, EventArgs e)
     {
         if (!_isPlaying || _activeClip == null || _playbackItem == null || _isDraggingPlayhead) return;
 
-        double position = _playbackItem.Start + Math.Max(0, _activeClip.Position.TotalSeconds - _playbackItem.TrimStart);
+        double position = _playbackItem.EditedTime(_activeClip.Position.TotalSeconds);
         if (_playbackItem.End < TimelineDuration && position >= _playbackItem.End)
             AdvanceClip();
         else if (position >= TimelineDuration)

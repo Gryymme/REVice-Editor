@@ -21,9 +21,12 @@ public partial class MainWindow
         public double Duration { get; set; }
         public double TrimStart { get; set; }
         public double TrimEnd { get; set; }
-        public double Retained => TrimEnd - TrimStart;
+        public double Speed { get; set; } = 1;
+        public double Retained => (TrimEnd - TrimStart) / Speed;
         public double Start { get; set; }
         public double End => Start + Retained;
+        public double SourceTime(double editedTime) => Math.Clamp(TrimStart + (editedTime - Start) * Speed, TrimStart, TrimEnd);
+        public double EditedTime(double sourceTime) => Start + (Math.Clamp(sourceTime, TrimStart, TrimEnd) - TrimStart) / Speed;
         public double ShownStart { get; set; }
         public double ShownEnd { get; set; }
         public double VisualBefore { get; set; }
@@ -36,6 +39,8 @@ public partial class MainWindow
         public CompatiblePreview? Compatibility { get; set; }
         public CompatiblePreview? StereoPreview { get; set; }
         public CompatiblePreview? MonoPreview { get; set; }
+        public CompatiblePreview? SpeedPreview { get; set; }
+        public int SpeedPreviewChannels { get; set; }
         public BitmapSource?[] Frames { get; } = new BitmapSource?[VideoThumbnailReader.SlotCount];
         public HashSet<int> Attempted { get; } = [];
         public CancellationTokenSource? ThumbnailJob { get; set; }
@@ -58,6 +63,7 @@ public partial class MainWindow
 
     private TimelineClip ClipAt(double seconds) => _clips.FirstOrDefault(clip => seconds < clip.End) ?? _clips[^1];
     private double _filmstripScale;
+    private double SourceStripScale(TimelineClip clip) => _filmstripScale / clip.Speed;
 
     private TimelineClip StripAt(double x)
     {
@@ -69,9 +75,9 @@ public partial class MainWindow
     private double ToDisplayTime(double seconds)
     {
         var clip = ClipAt(seconds);
-        double local = Math.Clamp(seconds - clip.Start, 0, clip.Retained) + clip.TrimStart;
+        double local = clip.SourceTime(seconds);
         double first = _clips[0].StripLeft;
-        double x = clip.StripLeft + Math.Clamp(local - clip.ShownStart, 0, clip.ShownEnd - clip.ShownStart) * _filmstripScale;
+        double x = clip.StripLeft + Math.Clamp(local - clip.ShownStart, 0, clip.ShownEnd - clip.ShownStart) * SourceStripScale(clip);
         return (x - first) * DisplayDuration / Math.Max(1, _clips[^1].StripRight - first);
     }
 
@@ -85,8 +91,8 @@ public partial class MainWindow
 
     private void SeekStripPosition(TimelineClip clip, double x)
     {
-        double local = clip.ShownStart + (x - clip.StripLeft) / _filmstripScale;
-        SeekPreview(clip.Start + Math.Clamp(local - clip.TrimStart, 0, clip.Retained));
+        double local = clip.ShownStart + (x - clip.StripLeft) / SourceStripScale(clip);
+        SeekPreview(clip.EditedTime(local));
     }
 
     private void RebuildTimeline()
@@ -127,7 +133,7 @@ public partial class MainWindow
         int seams = _clips.Count - 1;
         double room = Math.Max(1, width - 2 * HandleWidth);
         double gap = seams == 0 ? 0 : Math.Min(ClipGap, room / (4 * seams));
-        DisplayDuration = _clips.Sum(clip => clip.ShownEnd - clip.ShownStart);
+        DisplayDuration = _clips.Sum(clip => (clip.ShownEnd - clip.ShownStart) / clip.Speed);
         _filmstripScale = (room - seams * gap) / DisplayDuration;
         double x = 0;
         for (int i = 0; i < _clips.Count; i++)
@@ -136,7 +142,7 @@ public partial class MainWindow
             double before = item.VisualBefore;
             double after = item.VisualAfter + (i < seams ? gap : 0);
             item.StripLeft = x + before;
-            item.StripWidth = (item.ShownEnd - item.ShownStart) * _filmstripScale;
+            item.StripWidth = (item.ShownEnd - item.ShownStart) * SourceStripScale(item);
             double column = before + item.StripWidth + after;
             item.Strip!.Margin = new Thickness(before, 0, after, 0);
             ClipThumbnails.ColumnDefinitions[i].Width = new GridLength(column);
@@ -216,7 +222,10 @@ public partial class MainWindow
         _stripAnimation = null;
     }
 
-    private void UpdateClipSelection() => RemoveVideoButton.IsEnabled = _clips.Count > 0 && _selectedClip != null;
+    private void UpdateClipSelection()
+    {
+        RemoveVideoButton.IsEnabled = _selectedClip != null && _clips.Count > 0;
+    }
 
     private void TrimSelected(bool start, double seconds)
     {
@@ -229,13 +238,13 @@ public partial class MainWindow
     private void SaveSelectedTrim(TimelineClip clip, double start, double end)
     {
         var previous = ClipAt(_editedPlayhead);
-        double sourceTime = previous.TrimStart + _editedPlayhead - previous.Start;
+        double sourceTime = previous.SourceTime(_editedPlayhead);
         clip.TrimStart = start;
         clip.TrimEnd = end;
         clip.VisualTrimStart = start;
         clip.VisualTrimEnd = end;
         RecalculateClipStarts();
-        SeekPreview(previous.Start + Math.Clamp(sourceTime - previous.TrimStart, 0, previous.Retained));
+        SeekPreview(previous.EditedTime(sourceTime));
         UpdateTrimVisuals();
     }
 
@@ -248,8 +257,8 @@ public partial class MainWindow
         double right = clip.StripRight;
         TrimMaskCanvas.Clip = new RectangleGeometry(new Rect(left, 0, clip.StripWidth, FilmstripWell.Height),
             ClipCornerRadius, ClipCornerRadius);
-        double start = left + Math.Clamp(clip.VisualTrimStart - clip.ShownStart, 0, shown) * _filmstripScale;
-        double end = left + Math.Clamp(clip.VisualTrimEnd - clip.ShownStart, 0, shown) * _filmstripScale;
+        double start = left + Math.Clamp(clip.VisualTrimStart - clip.ShownStart, 0, shown) * SourceStripScale(clip);
+        double end = left + Math.Clamp(clip.VisualTrimEnd - clip.ShownStart, 0, shown) * SourceStripScale(clip);
         Canvas.SetLeft(TrimStartHandle, start - HandleWidth);
         Canvas.SetLeft(TrimEndHandle, end - ClipCornerRadius);
         Canvas.SetLeft(TrimMaskLeft, left);

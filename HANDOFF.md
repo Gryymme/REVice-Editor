@@ -1,6 +1,6 @@
 # REVice Editor handoff
 
-REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes independent source trims and crop geometry per clip, Undo/Redo, generated thumbnails, audio processing, fourteen project-wide video adjustments, nine project-wide filter looks, persisted window state, and Save Video with an inline export plan.
+REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide adjustments and filters, and persistent History for successful video and photo saves.
 
 ## Build and run
 
@@ -12,6 +12,7 @@ dotnet build REViceEditor.csproj -c Debug --no-restore
 dotnet build REViceEditor.csproj -c Release --no-restore
 
 dotnet run --project REViceEditor.csproj
+dotnet run --project ./REViceEditor.csproj -c Release --no-build
 .\bin\Release\net8.0-windows\REViceEditor.exe
 dotnet run --project REViceEditor.csproj -- --sample-preview --theme=dark
 .\bin\Release\net8.0-windows\REViceEditor.exe --theme=light
@@ -135,6 +136,228 @@ foreach ($path in 'Sample-Video/Amaze.mkv', 'Sample-Video/Natures_Fury.mkv', $ou
 For an export made manually, set `$output` to its path. The full export opens through the compatibility preview on the verification machine. The trimmed FLAC export opens natively. The full join fades to black at the splice. Verify a rendered frame after the fade around 73.5 s.
 
 ## Results and recent changes
+
+### Latest UI update (Three-dot glyph offset, closer ruler default dot, aligned History header & animated pill Clear All)
+
+Files changed: `MainWindow.xaml`, `Controls/RulerSlider.xaml.cs`, `MainWindow.MenuAndFrame.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Three-dot glyph offset (`MainWindow.xaml`):**
+  - Added `<TranslateTransform X="-1" Y="-1" />` on the inner three-dot `StackPanel` inside `ThemeToggleButton`. Only the glyph moves `1px` left and `1px` up; the button, hit area, and `MoreMenuUnreadDot` stay unchanged.
+- **Closer ruler default-value dot (`Controls/RulerSlider.xaml.cs`):**
+  - Moved `_defaultValueDot` from `Canvas.Top="17.5"` to `Canvas.Top="33.0"` (`2.5px` gap above the `12px` resting tick top at `y = 40.0`) with `Panel.SetZIndex(_defaultValueDot, 1)`. Applies identically across **Adjust**, **Filters**, **Crop**, and **Custom Video Speed**, remaining anchored to the default tick and hidden when aligned with the yellow marker.
+- **History header alignment (`MainWindow.xaml`):**
+  - Changed the header `Grid` margin inside `HistorySubmenuCard` from `2,0,2,8` to `8,0,8,8` so `(N) Saved Items` and `No File Saved` share the exact same left edge as the entry cards (`left=19.0`, `diff=0.0`).
+- **Pill-shaped Clear All & simultaneous animated collapse (`MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Styled `HistoryClearAllButton` as a pill (`CornerRadius="12"`, `Padding="10,3"`, `Brush.OpenPillBg`/`Brush.OpenPillBorder`/`Brush.OpenPillHover`).
+  - Added `_isClearingHistory` guard and `HistoryEntryVisual` tag record so `OnHistoryClearAllClick` persists the cleared history once via `ClearSavedHistory()`, prevents re-entry from duplicate clicks, keeps files on disk, blurs/fades content (`180ms`) and outlines (`140ms`) across **all cards simultaneously**, smoothly collapses both cards and `HistoryScrollViewer.Height` to `0` (`200ms`), and updates the header to `No File Saved` without a layout jump.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Off-screen WPF harness (`RenderCheck`, Dark & Light themes):**
+  - Three-dot glyph transform verified `(-1, -1)`; button and unread badge positions unchanged.
+  - History header left edge aligned with entry cards: `'(3) Saved Items' left=19.0, Card left=19.0, diff=0.0`; `'No File Saved' headerLeft=19.0, diff=0.0`.
+  - Simultaneous `Clear All` animation verified with 3 entries (including duplicate click mid-flight): `Clear All` disabled immediately, all 3 cards faded identically (`Opacity=0.16` at `100ms`), panel height collapsed smoothly (`231.0` → `103.0` mid-collapse → `51.0` empty), and header switched cleanly to `No File Saved`.
+  - Relaunch verified `HistoryEntries.Count == 0` after `Clear All`.
+  - Closer default-value dot (`2.5px` gap above resting tick) visually verified in Dark & Light themes across **Custom Video Speed**, **Adjust**, **Filters**, and **Crop**, and hidden when aligned with `1.0x`.
+
+### Latest UI update (Centered three-dot glyph, symmetric History cards & slim overlay scrollbar, live speed readout, ruler default-value dot)
+
+Files changed: `MainWindow.xaml`, `Themes/Controls.xaml`, `MainWindow.MenuAndFrame.cs`, `Controls/RulerSlider.xaml.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Centered three-dot menu icon (`MainWindow.xaml`):**
+  - Replaced the `&#xE712;` text glyph inside `ThemeToggleButton` (`34×34`) with a horizontally/vertically centered `StackPanel` of three vector `Ellipse` dots (`3.5×3.5`, `Brush.TextPrimary`, `3px` spacing). `MoreMenuUnreadDot` remains anchored separately as a decorative overlay so it does not shift the dots.
+- **Centered History entry cards & overlay vertical scrollbar (`MainWindow.xaml`, `Themes/Controls.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Set `HistoryEntriesPanel` `Margin="0"` and symmetric `entryWrapper` `Margin="8,6,8,2"` in `CreateHistoryEntryElement`.
+  - Added `ScrollBar.SleekVertical` (`5px` rounded thumb using `Brush.ScrollbarThumb` / `Brush.ScrollbarThumbHover`) and `ScrollViewer.OverlayVertical` (places `PART_VerticalScrollBar` at `HorizontalAlignment="Right"`, `Margin="0,6,-5,6"` in the outer right gutter). Cards stay identically centered both with and without a scrollbar, long filenames no longer clip, and the overhanging hover `X` does not shift layout.
+- **Live speed readout during drag (`MainWindow.MenuAndFrame.cs`):**
+  - Subscribed `AdjustSpeedRulerSlider.DragPreviewChanged += OnAdjustSpeedRulerDragPreview`, updating `_draftVideoSpeed` and `AdjustSpeedValueLabel` live on both sides of `1.0x` while dragging (without waiting for release/snap). Preserved inline numeric editing, `Save` (commits to clip), and `Cancel`.
+- **Shared ruler default-value dot (`Controls/RulerSlider.xaml.cs`, `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Added `DefaultValue` dependency property (`double`, default `0.0`) and `IsDefaultValueDotVisible` read-only property to `RulerSlider`.
+  - Set `DefaultValue="100"` on `FilterIntensitySlider` and `DefaultValue="0"` on `AdjustSpeedRulerSlider` (`1.0x`); `AdjustRulerSlider` and `CropRulerSlider` default to `0.0`.
+  - Anchored a decorative `4.5×4.5` `Brush.RulerTickMajor` `Ellipse` (`_defaultValueDot`) inside `RulerTrackCanvas` at `Canvas.Top="17.5"` (clear of `DragValueText` above and `28px` ticks at `y = 24..52`). The dot tracks the default tick as the ruler moves, updates when options/defaults change, hides when aligned with the fixed yellow marker, and reappears when moved away.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Off-screen WPF harness (`RenderCheck`):** All checks passed and screenshots visually inspected in **Dark** and **Light** themes:
+  - `ThemeToggleButton` is `34×34`; three dots are evenly spaced and centered both with and without `MoreMenuUnreadDot`.
+  - `HistorySubmenuCard` margins measured `outerW=306.0, innerW=268.0, left=19.0, right=19.0, diff=0.0` in all three states: 2 items (no scrollbar), 2 items (hover `X`), and 8 items (with slim `5px` overlay scrollbar). Long filenames remain unclipped (`...ly.mp4`).
+  - `AdjustSpeedModal` (with mock `_selectedClip`): `DefaultValue = 0` (`1.0x`), dot hidden at `1.0x`, live readout updates immediately during drag on both sides (`-4` → `0.6x` with dot visible to the right, `+15` → `2.5x` with dot visible to the left), returns to `1.0x` with dot hidden.
+  - Shared ruler dot verified across `Adjust` (`Exposure`/`Contrast`, `DefaultValue = 0`, saved `+25` retains dot at `0` after switching away and back), `Filters` (`Vivid`, `DefaultValue = 100`, hidden at `100`, visible at `85`), and `Crop` (`Straighten`, `DefaultValue = 0`, hidden at `0`, visible at `-12`).
+- **Scope note:** Real interactive mouse-drag / live video export checks were not re-run in this UI-focused pass; `RenderCheck` drove the real `RulerSlider.SetSmoothDragValue`, `DragPreviewChanged`, `OpenAdjustSpeedModal`, and `SetActivePanelImmediate` code paths.
+
+### Latest UI update (History hover-only X, non-underlined yellow link, persisted unread dots)
+
+Files changed: `MainWindow.SavedHistory.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **History entries (`MainWindow.MenuAndFrame.cs`):**
+  - Overlapping circular **`X`** (`removeBtn`) now starts hidden (`Opacity = 0`, `IsHitTestVisible = false`) and fades in (`110 ms`) strictly while `entryWrapper` is hovered or keyboard-focused. Because `removeBtn` is a child of `entryWrapper`, moving the pointer from the card onto the overlapping `X` keeps it visible and clickable without shifting card contents.
+  - Removed the underline from **`Open file location`** while keeping its yellow color (`Brush.TrimActive`) and existing `OpenHistoryEntry(entry, inExplorer: true)` click behavior.
+- **Persistent shared unread History indicator (`MainWindow.SavedHistory.cs`, `MainWindow.xaml`):**
+  - Added read-only dependency property `HasUnreadHistory` persisted to `save-history-unread.txt` beside `save-history.json` (preserving `save-history.json`'s schema).
+  - Bound both decorative yellow dots (`IsHitTestVisible="False"`): `MoreMenuUnreadDot` (top-right of `ThemeToggleButton`) and `MenuHistoryUnreadDot` (upper-right after `"History"` inside `MenuHistoryButton`). Neither dot shifts labels or intercepts clicks.
+  - `RecordSuccessfulSave` calls `SetHistoryUnread(true)` (canceled/failed saves leave state unchanged); opening the three-dot menu alone keeps both dots active; opening the History panel (`SetHistorySubmenuOpen(true)`) calls `SetHistoryUnread(false)` and clears both dots.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF verification (`RenderCheck`, Release `REViceEditor.dll`, 9/9 assertions passed):
+  - **Passed:** Initially collapsed → `SetHistoryUnread(true)` activates both dots → opening three-dot menu alone keeps both active → relaunch (`new MainWindow()`) without opening History keeps both active → opening History clears both → relaunch keeps both cleared → subsequent save shows both again.
+  - **Passed:** Overlapping `X` hidden at rest (`Opacity = 0`, `IsHitTestVisible = false`) and visible/clickable on hover (`Opacity > 0.9`, `IsHitTestVisible = true`).
+  - **Passed (visual inspection in dark & light themes):** Both yellow dots in the open three-dot menu, non-underlined yellow `Open file location` link, resting History cards without `X`, and hover state revealing the overlapping `X`.
+- **Not live-desktop-tested in this pass:** full real video/photo export triggering `RecordSuccessfulSave` across two OS process launches (the persistence file and `MainWindow` startup load path were exercised directly via simulated relaunches).
+
+### Prior UI update (History header/truncation/overlapping X & Speed ruler v2)
+
+Files changed: `Controls/RulerSlider.xaml.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added. Preserved Codex's existing `OpenHistoryEntry`, `RemoveSavedHistoryEntry`, and `_speedDialogClip` logic.
+
+Implemented & exposed hooks:
+- **History pop-up (`HistorySubmenuCard`, `Width="306"`, `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Header row above scroll list: `HistoryHeaderCountText` shows **`(N) Saved Items`** (or **`No File Saved`** when empty); `HistoryClearAllButton` (`Clear All`) is disabled when empty. Exposed `ClearAllHistoryCommand` (`ICommand?`) and `HistoryClearAllRequested` (`EventHandler?`).
+  - One-line width-measured middle truncation (`MiddleTruncateFileName`): uses WPF `FormattedText` to preserve the last **2 characters** of the base filename and the **full extension** (e.g. `thisfilenameistoolong.mp4` → `thisfilena...ng.mp4`). Full filename/path kept in `ToolTip` and `AutomationProperties.Name`.
+  - Added underlined **`Open file location`** link (`Button.FilenameLink`) directly below the filename, routing to `OpenHistoryEntry(entry, inExplorer: true)`.
+  - Replaced hover action icons with a circular **`X`** button (`20×20`, `Margin="0,-7,-7,0"`, `Panel.SetZIndex(removeBtn, 2)`) overlapping the card's top-right corner (lower-left overlaps the card, upper-right sits outside) inside a padded `entryWrapper` so it is never clipped. Clicking triggers the existing 3-stage removal animation and updates the header count / `Clear All` state.
+- **Adjust Video Speed dialog (`AdjustSpeedModalOverlay`, `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`, `Controls/RulerSlider.xaml.cs`):**
+  - Removed static `0.1x` / `8.0x` labels and added `ShowDragReadout="False"` on `AdjustSpeedRulerSlider` so a **single persistent clickable value** (`AdjustSpeedValueButton` / `AdjustSpeedValueLabel`, e.g. `1.4x`) stays centered above the yellow marker.
+  - Clicking opens `AdjustSpeedValueEditHost` (`AdjustSpeedValueTextBox` with `x` outside the field); `Enter` or `LostFocus` commits and fires `AdjustSpeedInlineCommitted` (`Action<double>`), `Esc` cancels edit mode.
+  - Updated `AdjustSpeedRulerSlider` to continuous `0.1x` increments (`Minimum="-9"`, `Maximum="70"`, `Value="0"` centered at `1.0x`, `TickSpacing="12"`), with whole numbers (`1.0x`–`8.0x`) and `0.1x` highlighted via `IsMajorTickPredicate` on the shared `RulerSlider`.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF verification (`RenderCheck`, Release `REViceEditor.dll`, 6/6 assertions passed):
+  - **Passed:** `MiddleTruncateFileName("thisfilenameistoolong.mp4", ...)` preserves `...ng.mp4`.
+  - **Passed:** Header shows `(5) Saved Items` with `Clear All` enabled, and switches to `No File Saved` with `Clear All` disabled after clearing.
+  - **Passed:** Speed ruler tick mapping (`-9` → `0.1x`, `0` → `1.0x`, `4` → `1.4x`, `70` → `8.0x`); persistent label displays `1.4x`; inline edit commits `2.5` → `2.5x` (`Value = 15`).
+  - **Passed (visual inspection in dark & light themes + `760px` narrow width):** One-line middle truncation, `Open file location` link, unclipped overlapping `X` buttons, empty state, and `Adjust Video Speed` custom ruler with prominent whole-number ticks.
+
+### Antigravity UI update (Adjust Video Speed modal, History panel with staged removal)
+
+Files changed: `Controls/RulerSlider.xaml.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, and `HANDOFF.md`. This UI pass included sample History rows. The functional implementation removes those placeholders.
+
+Implemented & exposed Codex hooks:
+- **Adjust Video Speed modal (`AdjustSpeedModalOverlay`, `Panel.ZIndex="107"` in `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Clicking `SpeedToggleButton` now leaves `TimelineHorizontalScrollBar` in place and opens **`Adjust Video Speed`** (matching `Save Video` layout, pop-in/fade-out, `X` `"Close"`, backdrop click, and topmost-first `Esc` dismissal).
+  - **`Preset Speed`** sliding segmented pill (`AdjustSpeedPresetGrid`, `AdjustSpeedPresetIndicator`) with exact order: **`0.5x`**, **`1.0x`**, **`1.5x`**, **`2.0x`**, **`Custom`**.
+  - Selecting **`Custom`** reveals the shared **`RulerSlider`** (`AdjustSpeedRulerSlider`, using new optional `ValueFormatter` property on `RulerSlider`) mapped symmetrically across 19 stops (`-9..+9`): **`0.1x`** far left (`-9`), **`1.0x`** exact visual center (`0`), and **`8.0x`** far right (`+9`). Reuses the ruler's styling, numeric readout, per-tick crossing animation, and snap-on-release.
+  - Exposed hooks: `DraftVideoSpeed`, `SelectedSpeedPreset`, `IsAdjustSpeedModalOpen`, `AdjustSpeedSaved` (`Action<double, string>`), `AdjustSpeedCanceled`, `OpenAdjustSpeedModal()`, `CloseAdjustSpeedModal(bool, bool)`, `SpeedFromRulerTick(double)`, `RulerTickFromSpeed(double)`.
+- **History panel (`MenuHistoryButton`, `HistorySubmenuCard` in `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Added **`History`** as the **first item** in `MainMenuCard` (clock icon `&#xE81C;` + chevron `›`). Clicking opens a scrollable rounded panel (`Width="292"`, `MaxHeight="340"`) to the right of the menu, clamped within the window when narrow (`Canvas.Left = Math.Min(preferredSubLeft, RootLayout.ActualWidth - 292 - 12)`).
+  - Each entry is a separate rounded card button with a video (`&#xE714;`) or photo (`&#xEB9F;`) icon and full filename (with extension) wrapping up to **2 lines** with ellipsis overflow (`TextWrapping="Wrap"`, `TextTrimming="CharacterEllipsis"`, `MaxHeight="32"`).
+  - Hover or keyboard focus reveals two separate top-right hit-target buttons: **Show in File Explorer** (`&#xE8DA;`) and **Remove from History** (`&#xE74D;`).
+  - Staged removal animation (`AnimateRemoveHistoryEntry`): (1) blur (`0→8`) & fade inner content over `180 ms` leaving only the rounded outline, (2) fade out outline (`140 ms`), (3) collapse height & margin (`180 ms`) and remove the item.
+  - Exposed hooks: `HistoryEntryItem` record (`Id`, `FileName`, `FullPath`, `IsVideo`), `HistoryEntries` (`ObservableCollection<HistoryEntryItem>`), `IsHistorySubmenuOpen`, `HistoryEntryOpenRequested`, `HistoryEntryShowInExplorerRequested`, `HistoryEntryRemoved`, `SetHistorySubmenuOpen(bool, bool)`, `EnsureSampleHistoryEntries()`.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF verification (`RenderCheck`, Release `REViceEditor.dll`, 10/10 assertions passed):
+  - **Passed:** `SpeedToggleButton` opens `AdjustSpeedModalOverlay` while keeping `TimelineHorizontalScrollBar` visible.
+  - **Passed:** Symmetric speed ruler endpoints (`-9` → `0.1x`, `0` → `1.0x`, `+9` → `8.0x`); selecting `Custom` reveals shared ruler centered at `1.0x`.
+  - **Passed:** `Save` fires `AdjustSpeedSaved(2.0, "Custom")`; `Esc` closes modal and consumes `e.Handled`.
+  - **Passed:** `History` is the first menu item; opens 5 sample entries; stays within `760px` window (`right = 718.0`).
+  - **Passed:** Staged removal completes all three stages and fires `HistoryEntryRemoved`.
+  - **Passed (visual inspection in dark & light themes):** Adjust Video Speed modal with `Custom` ruler revealed, and History panel (normal dark `1120px` and clamped light `760px`) showing 2-line wrapping and distinct video/photo icons.
+
+### Video Speed dialog and saved-file History
+
+- `MainWindow.MenuAndFrame.cs` initializes a modal draft from the selected clip. The Custom ruler snaps in 0.1× increments from 0.1× to 8.0×, with 1.0× at tick 0. Inline entry can stage values between snap points, retaining up to nine decimal places to match the FFmpeg rate formatter. Enter and clicking away from the field stage valid input, and Esc cancels the inline edit before it dismisses the dialog. Save uses the per-clip speed setter and snapshot history. The dialog replaces the earlier inline Speed row so the scrollbar stays in place.
+- `MainWindow.Playback.cs` uses the native player directly from 0.5× through 2×. The Windows decoder did not honor the observed 0.1× request directly. Outside the native range, the existing FFmpeg helper builds a cancellable, reduced-resolution H.264/AAC preview copy. It plays at native 1× and `PreviewPlayback` converts its clock back to source time. The editor keeps up to two such copies in `preview-cache`. Changing clips or rates cancels stale work. The first preview can wait for preparation, with longer clips taking more time. Mono is honored for the proxy and other modes preview in stereo. Trims stay in source time and exports always use the originals.
+- `ExportTools.AudioTempoFiltersAsync` shares pitch-preserving audio retiming between preview proxies and export. The packaged helper uses Rubber Band with a short window outside the native range. Builds without that filter use chained `atempo` passes, each within 0.5×–2×. The Save Video plan identifies the required video and audio encoding. Compatible neutral-speed edits can still use stream copy.
+- `MainWindow.SavedHistory.cs` saves the full path, type, and UTC save time in `save-history.json` beside the existing local settings in the executable directory. The video and photo success handlers record only finalized saves. Existing records from that file are loaded newest-first, and older records with a path can infer their type. There was no earlier persistent save-record file in the project. History does not look for exports in other folders. Windows opens records through their default viewer, or opens Explorer at the selected file. The existing removal animation runs after the history file has been updated. Removal leaves the media file intact. The settings directory must be writable.
+
+- **Release and startup.** `dotnet build REViceEditor.csproj -c Release --no-restore` passed with 0 warnings and 0 errors. `dotnet run --project ./REViceEditor.csproj -c Release --no-build` opened the editor from the project root.
+- **Foreground Speed dialog.** 58 checks passed in `obj/CropVerification/final-speed-dialog.txt`. Covered all presets, the centered tick, mouse-ruler snapping at both limits, Cancel, X, Escape, undo/redo, two clip speeds, preserved scrollbar, source trims, native playback through the two prepared previews, edited-time seeking, and video/photo saves and cancellations. Source-clock samples measured 0.087 s over 0.868 s at 0.1× and 2.921 s over 0.365 s at 8×.
+- **Foreground History.** Nine checks passed in `final-saved-history.txt` and two more passed in `final-history-removed.txt`. A new process loaded a saved MKV and PNG in newest-first order. Windows Photos opened the PNG, and Explorer's selection contained that PNG. A temporarily moved MKV produced the missing-file notice. Removing the PNG record animated the row out, and a third launch showed the removal while both files still existed.
+- **Export and timing.** `speed-extremes-engine.txt` covers MKV, MP4, and MOV. The 6.250 s plan measured 6.289 s in MKV and 6.271 s in MP4/MOV. MKV chapter boundaries were retimed. The foreground MKV's paired picture and audio cues differed by about 143 ms at 0.1× and 16–18 ms at 8× on a 24 fps pulse chart. The slow cue was within one retimed picture interval, and each decoded tone measured approximately 440.4 Hz from a 440 Hz source. See `final-endpoint-sync.txt`. Preview audio was not separately measured by Windows loopback.
+
+Repeat with the existing local STA harness against Release, staging FFmpeg and FFprobe beside it. Run `dotnet obj/CropVerification/history-final-bin/Verification.dll --speed-dialog --foreground`, then `--saved-history --foreground` and `--history-removed --foreground` in separate processes from the same harness directory. The initial harness run uses fresh local History settings. It uses `rate-first.mp4` and the looped `rate-long.mp4` from the local pulse fixtures. Run the linked console harness under `obj/CropVerification` with `--speed-extremes` for the three containers. Saved fixtures, the harness settings, and verification logs are under the ignored `obj/CropVerification` directory.
+
+### Updated History and Custom speed controls
+
+`ClearSavedHistory` writes an empty history before updating the list. Individual removal writes only the surviving records and updates the count before the row animation. The Open file location link and the main entry button use sibling hit targets. The link selects the file in Explorer, and the entry opens it through the Windows default handler. Both removal operations preserve the saved files.
+
+`CommitAdjustSpeedValueEdit` validates the entire numeric input against 0.1×–8.0× before staging it. The ruler follows typed values between ticks. A subsequent drag snaps to the existing tenth-step scale. Only the dialog's Save commits to the clip.
+
+`dotnet build REViceEditor.csproj -c Release --no-restore` passed with 0 warnings and 0 errors. The foreground harness passed 49 checks in `obj/CropVerification/updated-controls.txt`, including real keyboard input, paste, invalid input on Enter and click-away, exact decimal staging, Esc, ruler endpoints, and Save versus Cancel. It exercised both hit targets, confirmed Windows Explorer selected the real PNG, and checked the immediate count and file survival after the individual X. Separate launches passed 5 checks for the persisted individual removal and immediate Clear All state, and 3 checks for persisted empty History and both files still present. See `history-clear.txt` and `history-empty.txt` in the same directory.
+
+### Antigravity UI update (menu leading icons, dual Redo shortcuts, Video Speed toggle/slider, inline numeric editors)
+
+Files changed: `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`, `MainWindow.xaml.cs`, `Themes/Controls.xaml`, and `HANDOFF.md`. This UI pass added the control and numeric editors. The next section records the functional wiring and supported speed range.
+
+Implemented & exposed Codex hooks:
+- **Three-dot menu leading icons & dual Redo shortcut (`MainMenuCard` in `MainWindow.xaml`):**
+  - Added leading icons for **Appearance** (`&#xE793;`, half-shaded symbol), **Undo** (`&#xE7A7;`), **Redo** (`&#xE7A6;`), and **Save Video Frame as Photo** (`&#xEB9F;` photo frame with `+` badge overlay).
+  - Kept **System**, **Dark**, and **Light** text-only with the existing checkmark (`&#xE73E;`).
+  - Widened `MainMenuCard` to `278` (shifting `AppearanceSubmenuCard` to `pt.X + 282`) and showed **`Ctrl+Y / Ctrl+Shift+Z`** in its own right-aligned column beside **Redo**.
+- **Video Speed toggle & inline slider (`SpeedToggleButton`, `SpeedSliderRow` in `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Inserted circular `SpeedToggleButton` (`Toggle.TimelineIcon`, matching `28×28` size with highlighted `IsChecked` state) between `ZoomInButton` and `AddVideoButton`.
+  - Overlaid `SpeedSliderRow` and `TimelineHorizontalScrollBar` in the same `Grid.Column="0"` slot so toggling Speed on/off never shifts the button group. Includes speedometer icon left, `VideoSpeedSlider` (`Slider.AudioVolume`, `0.25`–`4.0`, default `1.0`), and clickable `VideoSpeedValueText` (`1.00×`) right.
+  - Exposed hooks: `IsSpeedControlOpen`, `VideoSpeed`, `ToggleSpeedControl(bool)`, `VideoSpeedChanged`, `VideoSpeedCommitted`, `VideoSpeedCanceled`, `CommitSpeedEdit()`, `CancelSpeedEdit()`.
+- **Inline numeric editors for Speed & Audio volume (`MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Clicking `VideoSpeedReadoutButton` opens `VideoSpeedEditHost` (`VideoSpeedTextBox` with `×` outside the editable text).
+  - Clicking `AudioVolumeReadoutButton` opens `AudioVolumeEditHost` (`AudioVolumeTextBox` with `%` outside the editable text).
+  - `Enter`/focus loss commits; `Esc` cancels and consumes `e.Handled`. Exposed `AudioVolumeCommitted`, `AudioVolumeCanceled`, `CommitAudioVolumeEdit()`, `CancelAudioVolumeEdit()`.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF verification (`RenderCheck`, Release `REViceEditor.dll`, 9/9 assertions passed):
+  - **Passed:** `SpeedToggleButton` positioned between `ZoomInButton` and `AddVideoButton`; toggling Speed ON/OFF swaps `TimelineHorizontalScrollBar` ↔ `SpeedSliderRow` with zero button-group shift (`< 0.1 px`).
+  - **Passed:** Speed inline editor opens, commits `1.75` → `1.75×`, and fires `VideoSpeedCommitted`.
+  - **Passed:** Audio inline editor opens, commits `65`, updates `AudioVolumeSlider.Value`, and fires `AudioVolumeCommitted`.
+  - **Passed:** Redo row displays both `Ctrl+Y` and `Ctrl+Shift+Z`.
+  - **Passed (visual inspection in dark & light themes + `760px` narrow width):** Video Speed slider ON (`1.00×` dark at `1120px`, `1.75×` light at `760px`), and three-dot menu with leading icons, dual Redo shortcuts, and nested Appearance submenu.
+
+### Per-clip speed, numeric entry, and redo
+
+- **Controls and history.** `MainWindow.MenuAndFrame.cs` wires the Speed slider to the selected clip at 0.50×–2.00×, with 1.00× as neutral. A completed drag or changed numeric value makes one undo entry. The shared numeric parser accepts pasted numbers with the local or invariant decimal separator. It rejects invalid or out-of-range input before updating Speed or project Audio volume (0–100%). Enter or an ordinary focus change commits valid input. Escape restores the displayed committed value. Speed hides the timeline scrollbar in the same slot and restores the saved offset on close. The empty timeline keeps the control unavailable. `MainWindow.xaml.cs` sends Ctrl+Y and Ctrl+Shift+Z to `Redo()` and leaves text-field shortcuts to WPF.
+- **Timeline and preview.** `TimelineClip.Speed` lives in `MainWindow.Timeline.cs` and is restored by `MainWindow.History.cs`. `SourceTime` and `EditedTime` map between the source range and the edited timeline. Trim endpoints and thumbnails stay in source time, whereas retained sequence length and filmstrip widths scale with playback rate. `MainWindow.Playback.cs` sets `PreviewPlayback.Speed` through the WPF player for audio and video together, including at joins and on proxy reload. Native preview pitch correction depends on the Windows playback path and was not measured.
+- **Export.** `MainWindow.Export.cs` snapshots each original source path, trim, and rate. `ExportPlanner` discloses video and audio encoding when any clip changes speed and keeps normal stream copy available at neutral. Retimed Original Quality uses the existing higher-quality preset and a size range because source average bitrate assumes source cadence. `VideoExporter` trims in source time, rescales video timestamps, and uses FFmpeg `atempo` for pitch-preserving audio. MKV chapters follow the retimed retained sections. Unsupported ancillary track retiming blocks export with the existing preservation message. The MP4/MOV chapter omission notice still applies. There is no additional runtime dependency.
+
+- **Release.** `dotnet build REViceEditor.csproj -c Release --no-restore` passed with 0 warnings and 0 errors.
+- **Foreground Windows.** 97 checks passed in `obj/CropVerification/speed--clip-speed.txt`. Covered both physical redo shortcuts, text-local undo, pasted and invalid values, Escape, slider drag history, volume mute and unmute, two clips with independent speeds, scrollbar restoration, edited seeking, the live join, the trim endpoint, and export through the native Save picker. The existing 42 Crop and Adjust Reset checks also passed in `speed--edit-resets.txt`.
+- **Automated export and sync.** Four checks passed in `speed-engine.txt`. The 0.5× and 2× clips each retained source 0.25–2.25 s for a planned 5.000 s join. MKV measured 5.020 s and MP4/MOV measured 5.021 s. The MKV carried two retimed chapter intervals. In the foreground MKV, two decoded picture and audio cues differed by 54 ms and 9.7 ms, within one retimed video frame in each section. The two decoded tones measured approximately 440 and 444 Hz from a 440 Hz source. These are fixture measurements of exported timestamps and decoded content, with no Windows audio loopback measurement. See `speed-sync.txt`.
+
+From the root, build the local STA harness with `dotnet build obj/PreviewVerification/Verification.csproj -c Release --no-restore -o obj/CropVerification/ui-bin` and stage the bundled FFmpeg and FFprobe beside it. Run `dotnet obj/CropVerification/ui-bin/Verification.dll --clip-speed --foreground`. The ignored fixtures `rate-first.mp4` and `rate-second.mp4` pair 384×256 H.264 at 24 fps with the existing 440 Hz chart audio, gating the tone around the white-box cue at source 1.00 s. For analysis, run `pwsh -NoProfile -File obj/CropVerification/MeasureSpeed.ps1 mixed-speed.mkv`. The linked console harness under `obj/CropVerification` also supports `--speed-engine` for container and chapter checks.
+
+### Antigravity UI update (loader alignment, Crop Mirror/Rotate actions, three-dot menu, Save Video Frame dialog)
+
+Files changed: `App.xaml.cs`, `MainWindow.MenuAndFrame.cs` (new), `MainWindow.Crop.cs`, `MainWindow.History.cs`, `MainWindow.Playback.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `Themes/Controls.xaml`, and `HANDOFF.md`. This UI pass exposed the hooks. The following section records the functional wiring.
+
+Implemented & exposed Codex hooks:
+- **Initial loading indicator horizontal alignment (`AlignTimelineLoadingDots` in `MainWindow.MenuAndFrame.cs`):**
+  - Uses `EmptyStateLayer`'s horizontal center as the reference and shifts `EmptyTimelineLoadingDots` via `EmptyTimelineLoadingDotsTransform.X` so both three-dot loaders stay horizontally aligned (`diff = 0.00 px`) while remaining vertically centered in their own areas. Updates on initial load and window resize.
+- **Crop `Mirror Video` & `Rotate` actions (`MainWindow.Crop.cs`):**
+  - Added two circular `Button.AdjustCircleAction` buttons after `Horizontal` and before the divider in `CropTransformButtonsRow`: **`Mirror Video`** (`CreateMirrorIcon()`, horizontal mirror) and **`Rotate`** (`CreateRotateQuarterTurnIcon()`, counterclockwise quarter-turn). Both keep the current Transform group visible and expose `MirrorVideoCommand`/`MirrorVideoRequested` and `RotateVideoCommand`/`RotateVideoRequested`.
+- **Three-dot pop-up menu & nested Appearance panel (`MainWindow.MenuAndFrame.cs`, `App.xaml.cs`, `MainWindow.xaml`):**
+  - Replaced the settings gear glyph on `ThemeToggleButton` with the horizontal three-dot glyph (`&#xE712;`, `"More options"`), opening `MainMenuPopupOverlay` directly beneath it with smooth scale+fade entrance/dismissal animations.
+  - Items: **Appearance** (nested panel with **System**, **Dark**, **Light** + checkmark bound to `App.CurrentAppearance` / `SetAppearancePreference`), **Undo**, **Redo** (synced with `CanUndo`/`CanRedo` in `MainWindow.History.cs`), and **Save Video Frame as Photo**. Supports outside click and topmost-first `Esc` dismissal (closing the submenu before the main menu).
+- **Save Video Frame dialog (`SaveFrameModalOverlay` in `MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Reuses the Save Video modal layout with heading **`Save Video Frame`**, no Original Quality / Custom selector, inline editable filename (`Save frame as:`), sliding **`JPG`** / **`PNG`** format pill (`SaveFrameFormatGrid`), red `Cancel`, yellow `Save`, top-right `X` (`Button.ModalClose`, `"Close"`), and `Esc` dismissal.
+  - Exposed hooks: `SaveFrameBaseFileName`, `SaveFrameFormat`, `IsSaveFrameModalOpen`, `SaveFrameCommand`, `SaveFrameRequested` (`Action<string, string>`), `OpenSaveFrameModal()`, `CloseSaveFrameModal(bool)`.
+
+Checks actually run:
+- `dotnet build REViceEditor.csproj -c Release --no-restore` — **Passed** (`0 Warning(s)`, `0 Error(s)`).
+- Offscreen STA WPF verification (`RenderCheck`, Release `REViceEditor.dll`, 13/13 assertions passed):
+  - **Passed:** Horizontal loader alignment at `1120px` (`551.5` vs `551.5`, `diff = 0.00`) and `760px` (`371.5` vs `371.5`, `diff = 0.00`).
+  - **Passed:** Crop Transform row has 5 tools (`Straighten`, `Vertical`, `Horizontal`, `Mirror Video`, `Rotate`) + divider + `Crop` + `Reset`; tooltips/names verified; `MirrorVideoCommand`/`MirrorVideoRequested` and `RotateVideoCommand`/`RotateVideoRequested` fire without switching groups.
+  - **Passed:** Three-dot menu opens, Undo/Redo match `CanUndo`/`CanRedo`, Appearance submenu opens with `Dark`/`Light` checkmarks updating live, and `Esc` closes the submenu first.
+  - **Passed:** Save Video Frame dialog opens (default `JPG`), switches to `PNG`, and fires `SaveFrameCommand`/`SaveFrameRequested` with `(baseFileName, "PNG")`.
+  - **Passed (visual inspection in dark & light themes):** Aligned loaders, Crop Mirror/Rotate icons, and three-dot menu with nested Appearance panel.
+
+### Orientation, Appearance, and Save Video Frame
+
+`ChangeClipOrientation` in `MainWindow.Crop.cs` commits the selected clip's orientation using the existing snapshot history. `CropState` holds counterclockwise quarter turns and a display-horizontal mirror flag. The stored crop stays in pre-orientation coordinates. The overlay maps its rectangle, dimensions, and pointer edits to the oriented picture. Custom pixel dimensions follow the swapped axes. `CropGeometry` supplies the inverse orientation to the live WPF shader and the forward stages to FFmpeg. The existing Straighten and perspective transforms operate in source axes. The retained crop then turns or mirrors as a whole before Filters. Four turns recover the starting transform, even with Mirror active. Crop Reset clears both flags. Neutral geometry can still use passthrough.
+
+The menu uses `Undo`, `Redo`, and the existing history availability in `MainWindow.History.cs`. Appearance remains usable when empty. `App.xaml.cs` stores the selected mode in `appearance.txt` beside `window-state.txt` in the executable directory, which must be writable for persistence. The startup `--theme=light` and `--theme=dark` flags override the saved mode for that launch. System reads Windows' app-theme preference on startup and refreshes on system preference notifications, including `WM_SETTINGCHANGE` through the existing window hook. The checkmark tracks the selected mode.
+
+`OpenSaveFrameModal` in `MainWindow.MenuAndFrame.cs` captures the edited preview before pressing Pause can replace a displayed frame. The frozen bitmap drives both the dialog's background preview and the file writer. Capture uses the fitted picture at visible preview resolution and excludes window matte, crop guides, and overlays. If Adjust is pending, the existing FFmpeg helper processes the captured native pixels without seeking the video. The photo menu requires a ready preview player. Save uses the edited name and the selected format in the Windows destination picker. WPF writes PNG or quality-95 JPEG to a temporary file beside the destination and finalizes it after encoding. Destination-picker Cancel keeps the photo ready to retry. No new runtime dependency.
+
+- **Release.** `dotnet build REViceEditor.csproj -c Release --no-restore` passed with 0 warnings and 0 errors.
+- **Foreground orientation and photos.** 51 checks passed in `obj/CropVerification/latest--orientation-photos.txt`. Covered an asymmetric H.264/AAC grid, live playback and pause, four turns, menu Undo/Redo, Crop Reset, the turned guides, a second clip with separate geometry, an edited video export, and photo capture while the 6 fps fixture was playing. Verified both native destination saves, destination-picker cancellation, and dialog cancellation. The decoded 254×318 PNG matched the frozen bitmap exactly. JPEG averaged 1.50 RGB levels of difference out of 255. A second run with a pending Adjust render passed 7 checks in `pending-photo.txt`, including capture while an older grade hid the native layer.
+- **Foreground Appearance.** 2 selection and 6 relaunch checks passed in `latest--appearance-select-light.txt` and `latest--appearance-relaunch.txt`. A separate process loaded the selected Light mode and checked its mark in the menu. System picked the Windows preference and refreshed on a simulated `ImmersiveColorSet` message. Dark ignored the same message. The Windows preference itself was not changed during the test.
+- **Automated export.** 4 checks passed in `orientation-export.txt`. Decoded asymmetric markers confirmed mirror, turn, and their composition at the expected dimensions, with AAC payloads copied exactly. Neutral orientation allowed passthrough. The foreground combined export measured 256×320 with the expected 4:5 framing and included perspective, Adjust, and Filters. The Crop playback and reset regression modes passed 76 and 42 checks.
+
+To repeat, build the existing STA harness against Release as described in Crop verification, then run `dotnet obj/CropVerification/ui-bin/Verification.dll` separately with `--orientation-photos --foreground`, `--pending-photo --foreground`, `--appearance-select-light --foreground`, and `--appearance-relaunch --foreground`. Run the console harness `obj/CropVerification/bin/Release/net8.0-windows/CropVerification.dll` with `--orientation-export`. The native photo, combined MKV, and logs are under `obj/CropVerification`. Preview-sized photos inherit the player’s color and frame-presentation limits. HDR, rotation metadata on phone recordings, and actual disk-write failures were not exercised in this pass.
 
 ### Antigravity UI update (Adjust/Crop Reset buttons & shared ruler trailing drag wave)
 
@@ -580,7 +803,7 @@ Crop and ruler gestures pause playback and leave it paused. The aspect-ratio edi
 
 Ratio, Inches, and Centimeters set proportions. The physical units use no assumed pixel density. Pixels requests whole dimensions within the usable image and centers the rectangle. The dialog checks proposed typing and paste and validates again before saving. Cancel, X, and Escape preserve the saved geometry. An odd-sized pixel crop retains its requested content on an even encoder canvas, with padding on the right or bottom as needed.
 
-`Export/CropGeometry.cs` supplies shared transform parameters for preview and export. The order is Adjust, display-aspect normalization, in-plane Straighten with automatic fill, Vertical keystone, Horizontal keystone, rectangular crop, and the project-wide Filters look. Save reads the original source and applies each clip's geometry to its retained range. Geometry changes are disclosed as video encoding. Original Quality uses the largest retained cropped canvas as the common output, fitting and padding clips when their shapes differ. Untouched compatible audio keeps its independent copy decision. Neutral geometry retains compatible video passthrough.
+`Export/CropGeometry.cs` supplies shared transform parameters for preview and export. The order is Adjust, display-aspect normalization, in-plane Straighten with automatic fill, Vertical keystone, Horizontal keystone, rectangular crop, quarter turns, horizontal mirror, and the project-wide Filters look. Save reads the original source and applies each clip's geometry to its retained range. Geometry changes are disclosed as video encoding. Original Quality uses the largest retained oriented crop as the common output, fitting and padding clips when their shapes differ. Untouched compatible audio keeps its independent copy decision. Neutral geometry retains compatible video passthrough.
 
 ### Initial Crop milestone verification
 

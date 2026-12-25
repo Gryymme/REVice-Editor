@@ -32,16 +32,18 @@ internal static class VideoExporter
             {
                 token.ThrowIfCancellationRequested();
                 var cut = plan.Cuts[i];
+                var tempo = plan.Streams.Any(stream => stream.Kind == "audio" && !stream.Copy)
+                    ? await ExportTools.AudioTempoFiltersAsync(cut.Speed, flushTail: true, token).ConfigureAwait(false) : [];
                 string name = $"segment-{i}.{plan.Settings.Container}";
                 string path = plan.Cuts.Length == 1 ? output : Path.Combine(directory, name);
                 var args = CommonArguments();
                 args.AddRange(["-protocol_whitelist", "file", "-i", cut.Source.Path]);
                 MapChapters(args, plan.Cuts.Length == 1 ? chapterFile : null);
                 bool packetCut = !cut.Whole && plan.Streams.Any(s => s.Copy);
-                if (!cut.Whole && !packetCut)
+                if (!cut.Whole && !packetCut && cut.Speed == 1)
                 {
                     if (cut.In > 0) args.AddRange(["-ss", ExportTools.Number(cut.In)]);
-                    args.AddRange(["-t", ExportTools.Number(cut.Length)]);
+                    args.AddRange(["-t", ExportTools.Number(cut.SourceLength)]);
                 }
 
                 foreach (var stream in plan.Streams)
@@ -50,7 +52,7 @@ internal static class VideoExporter
                 foreach (var stream in plan.Streams)
                 {
                     if (stream.Copy && packetCut) ConfigurePacketCut(args, stream, cut);
-                    if (!stream.Copy) ConfigureEncoder(args, stream, plan.Video, plan.Settings, cut, packetCut);
+                    if (!stream.Copy) ConfigureEncoder(args, stream, plan.Video, plan.Settings, cut, packetCut || cut.Speed != 1, tempo);
                     if (stream.Language.Length > 0) args.AddRange([$"-metadata:s:{stream.Track}", $"language={stream.Language}"]);
                     if (stream.Title.Length > 0) args.AddRange([$"-metadata:s:{stream.Track}", $"title={stream.Title}"]);
                 }
@@ -174,14 +176,20 @@ internal static class VideoExporter
             $"noise=amount=0:drop='lt(pts*tb,{start})+gte(pts*tb,{end})',setts=pts=PTS-{shift}/TB:dts=DTS-{shift}/TB"]);
     }
 
-    private static void ConfigureEncoder(List<string> args, StreamPlan stream, VideoSettings video, ExportSettings settings, SourceCut cut, bool packetCut)
+    private static void ConfigureEncoder(List<string> args, StreamPlan stream, VideoSettings video, ExportSettings settings,
+        SourceCut cut, bool filterTrim, string[] tempo)
     {
         int track = stream.Track;
         if (stream.Kind == "audio")
         {
             var filters = new List<string>();
-            if (packetCut)
+            if (filterTrim)
                 filters.Add($"atrim=start={ExportTools.Number(cut.In)}:end={ExportTools.Number(cut.Out)},asetpts=PTS-{ExportTools.Number(cut.In)}/TB");
+            if (cut.Speed != 1)
+            {
+                filters.AddRange(tempo);
+                filters.Add($"atrim=duration={ExportTools.Number(cut.Length)}");
+            }
             if (ExportPlanner.ChannelFilter(cut.Source.Tracks[track], stream) is { } channelFilter) filters.Add(channelFilter);
             if (Math.Abs(settings.AudioVolume - 1.0) > 0.001)
                 filters.Add(settings.AudioVolume <= 0.001 ? "volume=0" : $"volume={ExportTools.Number(Math.Clamp(settings.AudioVolume, 0.0, 1.0))}");
@@ -197,8 +205,10 @@ internal static class VideoExporter
         int crf = video.Codec == "vp9"
             ? video.Quality switch { 0 => 37, 2 => 23, _ => 30 }
             : video.Quality switch { 0 => 28, 2 => 18, _ => 23 };
-        string trim = !packetCut ? "" :
-            $"trim=start={ExportTools.Number(cut.In)}:end={ExportTools.Number(cut.Out)},setpts=PTS-{ExportTools.Number(cut.In)}/TB,";
+        string trim = !filterTrim ? "" : $"trim=start={ExportTools.Number(cut.In)}:end={ExportTools.Number(cut.Out)},";
+        if (filterTrim)
+            trim += cut.Speed == 1 ? $"setpts=PTS-{ExportTools.Number(cut.In)}/TB,"
+                : $"settb=AVTB,setpts=(PTS-{ExportTools.Number(cut.In)}/TB)/{ExportTools.Number(cut.Speed)},";
         string fps = video.Variable ? "" : $"fps={video.Rate},";
         string effects = cut.VideoFilter;
         if (effects.Length > 0) effects += ",";

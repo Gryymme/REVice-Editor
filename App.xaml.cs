@@ -1,8 +1,15 @@
-using System.Linq;
+using System.IO;
 using System.Windows;
 using Microsoft.Win32;
 
 namespace REViceEditor;
+
+public enum AppearancePreference
+{
+    System,
+    Dark,
+    Light
+}
 
 /// <summary>
 /// Application startup and Windows system theme tracking.
@@ -10,8 +17,9 @@ namespace REViceEditor;
 /// </summary>
 public partial class App : Application
 {
-    private bool _hasExplicitThemeOverride;
+    private static readonly string AppearancePath = Path.Combine(AppContext.BaseDirectory, "appearance.txt");
     public bool IsLightThemeActive { get; private set; }
+    public AppearancePreference CurrentAppearance { get; private set; } = AppearancePreference.System;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -22,24 +30,12 @@ public partial class App : Application
             string.Equals(arg, "--empty", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(arg, "--preview=empty", StringComparison.OrdinalIgnoreCase));
 
-        bool? themeOverride = null;
-        if (e.Args.Any(arg => string.Equals(arg, "--theme=light", StringComparison.OrdinalIgnoreCase)))
-        {
-            themeOverride = true;
-            _hasExplicitThemeOverride = true;
-        }
-        else if (e.Args.Any(arg => string.Equals(arg, "--theme=dark", StringComparison.OrdinalIgnoreCase)))
-        {
-            themeOverride = false;
-            _hasExplicitThemeOverride = true;
-        }
-
-        ApplySystemTheme(themeOverride ?? IsSystemLightTheme());
-
-        if (!_hasExplicitThemeOverride)
-        {
-            SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
-        }
+        CurrentAppearance = e.Args.Contains("--theme=light", StringComparer.OrdinalIgnoreCase) ? AppearancePreference.Light
+            : e.Args.Contains("--theme=dark", StringComparer.OrdinalIgnoreCase) ? AppearancePreference.Dark
+            : ReadAppearance();
+        ApplySystemTheme(CurrentAppearance == AppearancePreference.System ? IsSystemLightTheme()
+            : CurrentAppearance == AppearancePreference.Light);
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         var window = new MainWindow();
         window.ApplyStaticPreviewState(isEmpty: startEmpty);
@@ -50,10 +46,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        if (!_hasExplicitThemeOverride)
-        {
-            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
-        }
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         base.OnExit(e);
     }
 
@@ -61,8 +54,46 @@ public partial class App : Application
     {
         if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color)
         {
-            Dispatcher.BeginInvoke(() => ApplySystemTheme(IsSystemLightTheme()));
+            Dispatcher.BeginInvoke(RefreshSystemAppearance);
         }
+    }
+
+    public void SetAppearancePreference(AppearancePreference preference)
+    {
+        CurrentAppearance = preference;
+        bool useLight = preference switch
+        {
+            AppearancePreference.Light => true,
+            AppearancePreference.Dark => false,
+            _ => IsSystemLightTheme()
+        };
+        ApplySystemTheme(useLight);
+        try { File.WriteAllText(AppearancePath, preference.ToString()); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not save appearance: {0}", error.Message);
+        }
+    }
+
+    private static AppearancePreference ReadAppearance()
+    {
+        try
+        {
+            if (File.Exists(AppearancePath) && Enum.TryParse(File.ReadAllText(AppearancePath).Trim(), out AppearancePreference mode)
+                && Enum.IsDefined(mode)) return mode;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Could not load appearance: {0}", error.Message);
+        }
+        return AppearancePreference.System;
+    }
+
+    internal void RefreshSystemAppearance()
+    {
+        if (CurrentAppearance != AppearancePreference.System) return;
+        bool light = IsSystemLightTheme();
+        if (light != IsLightThemeActive) ApplySystemTheme(light);
     }
 
     public void ApplySystemTheme(bool useLightTheme)

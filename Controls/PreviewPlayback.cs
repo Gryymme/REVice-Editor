@@ -45,6 +45,7 @@ internal sealed class PreviewPlayback : IDisposable
     public Uri OriginalSource { get; }
     public bool UsesCompatibleAudio => _compatiblePreview != null;
     public CompatiblePreview? ActivePreviewCopy => _compatiblePreview;
+    public double SourceRate => _compatiblePreview?.SourceRate ?? 1;
     public Exception? DecoderError { get; private set; }
     public TimeSpan Duration { get; private set; }
     public double Volume
@@ -67,9 +68,11 @@ internal sealed class PreviewPlayback : IDisposable
     }
     public TimeSpan Position
     {
-        get => _media.Position;
-        set => _media.Position = value;
+        get => _media.Position * SourceRate;
+        set => _media.Position = value / SourceRate;
     }
+
+    public double Speed { get => _media.SpeedRatio * SourceRate; set => _media.SpeedRatio = value / SourceRate; }
 
     public void Open()
     {

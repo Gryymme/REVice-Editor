@@ -220,7 +220,7 @@ public partial class MainWindow
         // the actual decoder image without moving the playhead or reopening the source.
         var source = PreviewMediaHost;
         if (_activeClip == null || source.ActualWidth < 1 || source.ActualHeight < 1) return null;
-        Rect bounds = CropOutputBounds(CurrentCrop.Region);
+        Rect bounds = CropOutputBounds(CurrentCrop);
         double side = Math.Min(bounds.Width, bounds.Height);
         int size = ExportTools.FilterTileSize;
         var brush = new VisualBrush(source)

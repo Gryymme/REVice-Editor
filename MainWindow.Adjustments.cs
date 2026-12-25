@@ -110,6 +110,7 @@ public partial class MainWindow
 
     private void RefreshAdjustedPreview()
     {
+        if (IsMainMenuOpen) MenuSaveFrameButton.IsEnabled = CanCaptureVideoFrame;
         UpdateFilterPreviewEffect();
         SyncCropClip();
         UpdateCropPreviewEffect();
@@ -170,7 +171,7 @@ public partial class MainWindow
 
     private double AdjustedSourceTime(TimelineClip clip) => _isPlaying && _activeClip != null
         ? Math.Clamp(_activeClip.Position.TotalSeconds, clip.TrimStart, clip.TrimEnd)
-        : clip.TrimStart + Math.Clamp(_editedPlayhead - clip.Start, 0, clip.Retained);
+        : clip.SourceTime(_editedPlayhead);
 
     private async Task RenderAdjustedPreviewAsync(AdjustedFrame request, CancellationTokenSource job, PausedAdjustmentFrame? sourceFrame)
     {

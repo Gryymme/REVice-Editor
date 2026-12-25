@@ -130,15 +130,47 @@
                 <Button x:Name="ThemeToggleButton"
                         Style="{StaticResource Button.GearIcon}"
                         HorizontalAlignment="Left"
-                        Click="OnThemeToggleClick"
-                        AutomationProperties.Name="Switch to light mode"
-                        ToolTip="Switch to light mode">
+                        Click="OnMainMenuButtonClick"
+                        AutomationProperties.Name="More options"
+                        ToolTip="More options">
                     <Button.RenderTransform>
                         <TranslateTransform x:Name="ThemeGearTransform" X="0" />
                     </Button.RenderTransform>
-                    <TextBlock Text="&#xE713;"
-                               Style="{StaticResource Text.IconGlyph}"
-                               FontSize="15" />
+                    <Grid Width="34" Height="34">
+                        <!-- Larger, evenly spaced, centered three-dot icon nudged 1px left and 1px up -->
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center"
+                                    IsHitTestVisible="False">
+                            <StackPanel.RenderTransform>
+                                <TranslateTransform X="-1" Y="-1" />
+                            </StackPanel.RenderTransform>
+                            <Ellipse Width="3.5" Height="3.5" Fill="{DynamicResource Brush.TextPrimary}" Margin="0,0,3,0" />
+                            <Ellipse Width="3.5" Height="3.5" Fill="{DynamicResource Brush.TextPrimary}" Margin="0,0,3,0" />
+                            <Ellipse Width="3.5" Height="3.5" Fill="{DynamicResource Brush.TextPrimary}" />
+                        </StackPanel>
+                        <!-- Decorative unread History indicator dot (does not shift icon or intercept clicks) -->
+                        <Border x:Name="MoreMenuUnreadDot"
+                                Width="7"
+                                Height="7"
+                                CornerRadius="3.5"
+                                Background="{DynamicResource Brush.TrimActive}"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,3,3,0"
+                                IsHitTestVisible="False">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasUnreadHistory, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                        </Border>
+                    </Grid>
                 </Button>
             </Grid>
 
@@ -184,6 +216,10 @@
                             </Canvas>
                         </Grid>
                     </Grid>
+                    <Canvas x:Name="CapturedPhotoLayer" Panel.ZIndex="4" IsHitTestVisible="False"
+                            Visibility="Collapsed" Background="{DynamicResource Brush.VideoFrameBg}">
+                        <Image x:Name="CapturedPhotoPreview" Stretch="Fill" />
+                    </Canvas>
                     <!-- Apple Photos–style crop rectangle overlay (visible on paused preview in Crop aspect-ratio group) -->
                     <Canvas x:Name="CropPreviewOverlay"
                             Panel.ZIndex="3"
@@ -635,7 +671,11 @@
                                             <Control x:Name="EmptyTimelineLoadingDots"
                                                      Style="{StaticResource Control.InitialLoadingOverlay}"
                                                      HorizontalAlignment="Center"
-                                                     VerticalAlignment="Center" />
+                                                     VerticalAlignment="Center">
+                                                <Control.RenderTransform>
+                                                    <TranslateTransform x:Name="EmptyTimelineLoadingDotsTransform" X="0" />
+                                                </Control.RenderTransform>
+                                            </Control>
                                         </Grid>
                                     </Border>
 
@@ -709,17 +749,18 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <ScrollBar x:Name="TimelineHorizontalScrollBar"
-                                       Grid.Column="0"
-                                       Orientation="Horizontal"
-                                       Style="{StaticResource ScrollBar.TimelineRow}"
-                                       VerticalAlignment="Center"
-                                       Margin="0,0,14,0"
-                                       Minimum="0"
-                                       Maximum="0"
-                                       ViewportSize="1"
-                                       ValueChanged="OnExternalTimelineScrollValueChanged"
-                                       AutomationProperties.Name="Timeline horizontal scrollbar" />
+                            <Grid Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <ScrollBar x:Name="TimelineHorizontalScrollBar"
+                                           Orientation="Horizontal"
+                                           Style="{StaticResource ScrollBar.TimelineRow}"
+                                           VerticalAlignment="Center"
+                                           Minimum="0"
+                                           Maximum="0"
+                                           ViewportSize="1"
+                                           ValueChanged="OnExternalTimelineScrollValueChanged"
+                                           AutomationProperties.Name="Timeline horizontal scrollbar" />
+
+                            </Grid>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Border x:Name="ZoomOutCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
@@ -739,6 +780,15 @@
                                             AutomationProperties.Name="Zoom in">
                                         <TextBlock Text="&#xE8A3;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
                                     </Button>
+                                </Border>
+                                <Border x:Name="SpeedCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
+                                    <ToggleButton x:Name="SpeedToggleButton"
+                                                  Style="{StaticResource Toggle.TimelineIcon}"
+                                                  Click="OnSpeedToggleClick"
+                                                  ToolTip="Speed"
+                                                  AutomationProperties.Name="Speed">
+                                        <TextBlock Text="&#xEC4A;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                    </ToggleButton>
                                 </Border>
                                 <Border x:Name="AddVideoCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
                                     <Button x:Name="AddVideoButton"
@@ -826,17 +876,58 @@
                                         ToolTip="Volume" />
                             </Grid>
 
-                            <TextBlock x:Name="AudioVolumeText"
-                                       Grid.Column="2"
-                                       Text="100%"
-                                       Width="44"
-                                       Margin="10,0,14,0"
-                                       FontSize="12"
-                                       FontWeight="SemiBold"
-                                       Foreground="{DynamicResource Brush.TextSecondary}"
-                                       HorizontalAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       Typography.NumeralAlignment="Tabular" />
+                            <Grid Grid.Column="2" Margin="10,0,14,0" VerticalAlignment="Center" MinWidth="46">
+                                <Button x:Name="AudioVolumeReadoutButton"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="4,1"
+                                        Cursor="IBeam"
+                                        HorizontalAlignment="Right"
+                                        Click="OnAudioVolumeReadoutClick"
+                                        ToolTip="Click to edit volume"
+                                        AutomationProperties.Name="Edit audio volume">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                    <TextBlock x:Name="AudioVolumeText"
+                                               Text="100%"
+                                               MinWidth="34"
+                                               TextAlignment="Right"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Brush.TextSecondary}"
+                                               Typography.NumeralAlignment="Tabular" />
+                                </Button>
+                                <StackPanel x:Name="AudioVolumeEditHost"
+                                            Orientation="Horizontal"
+                                            Visibility="Collapsed"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center">
+                                    <TextBox x:Name="AudioVolumeTextBox"
+                                             Width="38"
+                                             FontSize="12"
+                                             FontWeight="SemiBold"
+                                             Padding="4,1"
+                                             TextAlignment="Right"
+                                             Background="{DynamicResource Brush.SegmentTrack}"
+                                             Foreground="{DynamicResource Brush.TextPrimary}"
+                                             BorderBrush="{DynamicResource Brush.TrimActive}"
+                                             BorderThickness="1"
+                                             KeyDown="OnAudioVolumeTextBoxKeyDown"
+                                             LostFocus="OnAudioVolumeTextBoxLostFocus"
+                                             AutomationProperties.Name="Audio volume value" />
+                                    <TextBlock Text="%"
+                                               Margin="2,0,0,0"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Brush.TextSecondary}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
 
                             <Border Grid.Column="3"
                                     Background="{DynamicResource Brush.SegmentTrack}"
@@ -955,6 +1046,7 @@
                                               IsHitTestVisible="False"
                                               Minimum="0"
                                               Maximum="100"
+                                              DefaultValue="100"
                                               Value="100"
                                               TickStep="1"
                                               MajorEveryTicks="10"
@@ -1545,6 +1637,634 @@
                             Margin="0,14,14,0"
                             Panel.ZIndex="2"
                             Click="OnCustomCropCancelClick"
+                            ToolTip="Close"
+                            AutomationProperties.Name="Close" />
+                </Grid>
+            </Border>
+        </Grid>
+        <!-- =============================================================== -->
+        <!-- THREE-DOT POP-UP MENU & NESTED APPEARANCE PANEL                 -->
+        <!-- =============================================================== -->
+        <Grid x:Name="MainMenuPopupOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="90"
+              Background="Transparent"
+              MouseLeftButtonDown="OnMainMenuBackdropClick">
+            <Canvas>
+                <Border x:Name="MainMenuCard"
+                        Width="278"
+                        CornerRadius="12"
+                        Background="{DynamicResource Brush.FloatingPanel}"
+                        BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                        BorderThickness="1"
+                        Padding="6"
+                        RenderTransformOrigin="0,0"
+                        MouseLeftButtonDown="OnSaveModalCardClick">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="MainMenuCardScale" ScaleX="1" ScaleY="1" />
+                    </Border.RenderTransform>
+                    <StackPanel>
+                        <Button x:Name="MenuHistoryButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnMenuHistoryClick"
+                                AutomationProperties.Name="History">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="22" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="&#xE81C;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="13.5"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Left" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                    <TextBlock Text="History" VerticalAlignment="Center" />
+                                    <Border x:Name="MenuHistoryUnreadDot"
+                                            Width="6"
+                                            Height="6"
+                                            CornerRadius="3"
+                                            Background="{DynamicResource Brush.TrimActive}"
+                                            VerticalAlignment="Top"
+                                            Margin="3,1,0,0"
+                                            IsHitTestVisible="False">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasUnreadHistory, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Grid.Column="2"
+                                           Text="&#xE76C;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="10"
+                                           Foreground="{DynamicResource Brush.TextSecondary}"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="MenuAppearanceButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnMenuAppearanceClick"
+                                AutomationProperties.Name="Appearance">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="22" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <!-- Half-shaded circle appearance icon -->
+                                <TextBlock Grid.Column="0"
+                                           Text="&#xE793;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="13.5"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="1" Text="Appearance" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="2"
+                                           Text="&#xE76C;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="10"
+                                           Foreground="{DynamicResource Brush.TextSecondary}"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Border Height="1"
+                                Margin="8,4"
+                                Background="{DynamicResource Brush.FloatingPanelBorder}" />
+                        <Button x:Name="MenuUndoButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnMenuUndoClick"
+                                IsEnabled="False"
+                                AutomationProperties.Name="Undo">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="22" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="&#xE7A7;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="13.5"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="1" Text="Undo" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="2" Text="Ctrl+Z" FontSize="11.5" Foreground="{DynamicResource Brush.TextMuted}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="MenuRedoButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnMenuRedoClick"
+                                IsEnabled="False"
+                                AutomationProperties.Name="Redo">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="22" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="&#xE7A6;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="13.5"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="1" Text="Redo" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="2" Text="Ctrl+Y / Ctrl+Shift+Z" FontSize="11.5" Foreground="{DynamicResource Brush.TextMuted}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Border Height="1"
+                                Margin="8,4"
+                                Background="{DynamicResource Brush.FloatingPanelBorder}" />
+                        <Button x:Name="MenuSaveFrameButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnMenuSaveFrameClick"
+                                AutomationProperties.Name="Save Video Frame as Photo">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="22" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <!-- Photo/frame symbol with a plus -->
+                                <Grid Grid.Column="0" Width="15" Height="15" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xEB9F;"
+                                               Style="{StaticResource Text.IconGlyph}"
+                                               FontSize="13"
+                                               HorizontalAlignment="Left"
+                                               VerticalAlignment="Center" />
+                                    <Border Width="8" Height="8" CornerRadius="4"
+                                            Background="{DynamicResource Brush.FloatingPanel}"
+                                            HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                            Margin="0,0,-1,-1">
+                                        <TextBlock Text="&#xE710;"
+                                                   Style="{StaticResource Text.IconGlyph}"
+                                                   FontSize="6.5"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock Grid.Column="1" Text="Save Video Frame as Photo" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- Nested Appearance submenu (System / Dark / Light) -->
+                <Border x:Name="AppearanceSubmenuCard"
+                        Width="148"
+                        CornerRadius="12"
+                        Background="{DynamicResource Brush.FloatingPanel}"
+                        BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                        BorderThickness="1"
+                        Padding="6"
+                        Visibility="Collapsed"
+                        Opacity="0"
+                        MouseLeftButtonDown="OnSaveModalCardClick">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="AppearanceSubmenuTranslate" X="0" />
+                    </Border.RenderTransform>
+                    <StackPanel>
+                        <Button x:Name="AppearanceSystemButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnAppearanceSystemClick"
+                                AutomationProperties.Name="System appearance">
+                            <Grid>
+                                <TextBlock Text="System" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="AppearanceSystemCheck"
+                                           Text="&#xE73E;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="11"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="AppearanceDarkButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnAppearanceDarkClick"
+                                AutomationProperties.Name="Dark appearance">
+                            <Grid>
+                                <TextBlock Text="Dark" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="AppearanceDarkCheck"
+                                           Text="&#xE73E;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="11"
+                                           Visibility="Collapsed"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="AppearanceLightButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnAppearanceLightClick"
+                                AutomationProperties.Name="Light appearance">
+                            <Grid>
+                                <TextBlock Text="Light" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="AppearanceLightCheck"
+                                           Text="&#xE73E;"
+                                           Style="{StaticResource Text.IconGlyph}"
+                                           FontSize="11"
+                                           Visibility="Collapsed"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+                    </StackPanel>
+                </Border>
+                <!-- Nested History panel (header + scrollable list, clamped within window bounds) -->
+                <Border x:Name="HistorySubmenuCard"
+                        Width="306"
+                        MaxHeight="380"
+                        CornerRadius="12"
+                        Background="{DynamicResource Brush.FloatingPanel}"
+                        BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                        BorderThickness="1"
+                        Padding="10,10,10,8"
+                        Visibility="Collapsed"
+                        Opacity="0"
+                        MouseLeftButtonDown="OnSaveModalCardClick">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="HistorySubmenuTranslate" X="0" />
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="8,0,8,8">
+                            <TextBlock x:Name="HistoryHeaderCountText"
+                                       Text="No File Saved"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Brush.TextSecondary}"
+                                       VerticalAlignment="Center"
+                                       HorizontalAlignment="Left" />
+                            <Button x:Name="HistoryClearAllButton"
+                                    Content="Clear All"
+                                    IsEnabled="False"
+                                    Click="OnHistoryClearAllClick"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    FontSize="11"
+                                    FontWeight="Medium"
+                                    Cursor="Hand"
+                                    Padding="10,3"
+                                    Background="{DynamicResource Brush.OpenPillBg}"
+                                    BorderBrush="{DynamicResource Brush.OpenPillBorder}"
+                                    BorderThickness="1"
+                                    Foreground="{DynamicResource Brush.TextPrimary}"
+                                    AutomationProperties.Name="Clear all saved items">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="Bg"
+                                                Background="{TemplateBinding Background}"
+                                                BorderBrush="{TemplateBinding BorderBrush}"
+                                                BorderThickness="{TemplateBinding BorderThickness}"
+                                                CornerRadius="12"
+                                                Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource Brush.OpenPillHover}" />
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Opacity" Value="0.38" />
+                                                <Setter Property="Cursor" Value="Arrow" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </Grid>
+                        <ScrollViewer x:Name="HistoryScrollViewer" Grid.Row="1" Style="{StaticResource ScrollViewer.OverlayVertical}">
+                            <StackPanel x:Name="HistoryEntriesPanel" Margin="0" />
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Canvas>
+        </Grid>
+
+        <!-- =============================================================== -->
+        <!-- ADJUST VIDEO SPEED MODAL DIALOG                                 -->
+        <!-- =============================================================== -->
+        <Grid x:Name="AdjustSpeedModalOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="107"
+              Background="{DynamicResource Brush.ModalScrim}"
+              MouseLeftButtonDown="OnAdjustSpeedBackdropClick">
+            <Border x:Name="AdjustSpeedModalCard"
+                    Width="480"
+                    CornerRadius="18"
+                    Background="{DynamicResource Brush.FloatingPanel}"
+                    BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                    BorderThickness="1"
+                    Padding="0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0.5,0.5"
+                    MouseLeftButtonDown="OnAdjustSpeedCardClick">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="AdjustSpeedModalCardScale" ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
+                <Grid>
+                    <StackPanel Margin="28,24,28,24">
+                        <TextBlock Text="REVICE EDITOR"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextMuted}"
+                                   Margin="0,0,0,3" />
+                        <TextBlock Text="Adjust Video Speed"
+                                   FontSize="22"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   Margin="0,0,0,20" />
+
+                        <!-- Preset Speed row -->
+                        <Grid Margin="0,0,0,18">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Preset Speed"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,14,0" />
+                            <Border Grid.Column="1"
+                                    Background="{DynamicResource Brush.SegmentTrack}"
+                                    CornerRadius="16"
+                                    Padding="3">
+                                <Grid x:Name="AdjustSpeedPresetGrid" SizeChanged="OnAdjustSpeedPresetGridSizeChanged">
+                                    <Border x:Name="AdjustSpeedPresetIndicator"
+                                            Background="{DynamicResource Brush.SegmentIndicator}"
+                                            BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="13"
+                                            Height="28"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            IsHitTestVisible="False">
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="AdjustSpeedPresetIndicatorTransform" X="0" />
+                                        </Border.RenderTransform>
+                                    </Border>
+                                    <UniformGrid Rows="1" Columns="5">
+                                        <RadioButton x:Name="SpeedPreset05Tab" GroupName="AdjustSpeedPreset" Style="{StaticResource RadioButton.SegmentOption}" Height="28" Padding="4,0" Tag="0" Content="0.5x" Checked="OnSpeedPresetChecked" AutomationProperties.Name="0.5x speed" />
+                                        <RadioButton x:Name="SpeedPreset10Tab" GroupName="AdjustSpeedPreset" Style="{StaticResource RadioButton.SegmentOption}" Height="28" Padding="4,0" Tag="1" Content="1.0x" IsChecked="True" Checked="OnSpeedPresetChecked" AutomationProperties.Name="1.0x speed" />
+                                        <RadioButton x:Name="SpeedPreset15Tab" GroupName="AdjustSpeedPreset" Style="{StaticResource RadioButton.SegmentOption}" Height="28" Padding="4,0" Tag="2" Content="1.5x" Checked="OnSpeedPresetChecked" AutomationProperties.Name="1.5x speed" />
+                                        <RadioButton x:Name="SpeedPreset20Tab" GroupName="AdjustSpeedPreset" Style="{StaticResource RadioButton.SegmentOption}" Height="28" Padding="4,0" Tag="3" Content="2.0x" Checked="OnSpeedPresetChecked" AutomationProperties.Name="2.0x speed" />
+                                        <RadioButton x:Name="SpeedPresetCustomTab" GroupName="AdjustSpeedPreset" Style="{StaticResource RadioButton.SegmentOption}" Height="28" Padding="4,0" Tag="4" Content="Custom" Checked="OnSpeedPresetChecked" AutomationProperties.Name="Custom speed" />
+                                    </UniformGrid>
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <!-- Custom speed shared ruler (1.0x centered, 0.1x increments; whole numbers 1..8 prominent) -->
+                        <StackPanel x:Name="AdjustSpeedCustomPanel"
+                                    Visibility="Collapsed"
+                                    Opacity="0"
+                                    Margin="0,0,0,20">
+                            <!-- Single persistent clickable current value centered above the yellow marker -->
+                            <Grid HorizontalAlignment="Center" Margin="0,0,0,2">
+                                <Button x:Name="AdjustSpeedValueButton"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Padding="6,1"
+                                        Cursor="IBeam"
+                                        Click="OnAdjustSpeedValueClick"
+                                        ToolTip="Click to enter a custom speed"
+                                        AutomationProperties.Name="Edit custom speed value">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                    <TextBlock x:Name="AdjustSpeedValueLabel"
+                                               Text="1.0x"
+                                               FontSize="13.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Brush.TextPrimary}"
+                                               Typography.NumeralAlignment="Tabular" />
+                                </Button>
+                                <StackPanel x:Name="AdjustSpeedValueEditHost"
+                                            Orientation="Horizontal"
+                                            Visibility="Collapsed"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <TextBox x:Name="AdjustSpeedValueTextBox"
+                                             Width="48"
+                                             FontSize="13"
+                                             FontWeight="SemiBold"
+                                             Padding="5,1"
+                                             TextAlignment="Right"
+                                             Background="{DynamicResource Brush.SegmentTrack}"
+                                             Foreground="{DynamicResource Brush.TextPrimary}"
+                                             BorderBrush="{DynamicResource Brush.TrimActive}"
+                                             BorderThickness="1"
+                                             KeyDown="OnAdjustSpeedValueTextBoxKeyDown"
+                                             LostFocus="OnAdjustSpeedValueTextBoxLostFocus"
+                                             AutomationProperties.Name="Custom speed value" />
+                                    <TextBlock Text="x"
+                                               Margin="2,0,0,0"
+                                               FontSize="13"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource Brush.TextSecondary}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+                            <controls:RulerSlider x:Name="AdjustSpeedRulerSlider"
+                                                  Minimum="-9"
+                                                  Maximum="70"
+                                                  DefaultValue="0"
+                                                  Value="0"
+                                                  TickStep="1"
+                                                  MajorEveryTicks="10"
+                                                  TickSpacing="12"
+                                                  ShowDragReadout="False"
+                                                  HorizontalAlignment="Stretch"
+                                                  AccessibleLabel="Custom playback speed ruler"
+                                                  ValueChanged="OnAdjustSpeedRulerValueChanged" />
+                        </StackPanel>
+
+                        <!-- Bottom-right Cancel (red) and Save (yellow) -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="AdjustSpeedCancelButton"
+                                    Style="{StaticResource Button.PillCancel}"
+                                    Content="Cancel"
+                                    Margin="0,0,10,0"
+                                    Click="OnAdjustSpeedCancelClick"
+                                    AutomationProperties.Name="Cancel speed adjustment" />
+                            <Button x:Name="AdjustSpeedSaveButton"
+                                    Style="{StaticResource Button.PillDone}"
+                                    Content="Save"
+                                    Click="OnAdjustSpeedSaveClick"
+                                    AutomationProperties.Name="Save video speed" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Button x:Name="AdjustSpeedCloseButton"
+                            Style="{StaticResource Button.ModalClose}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,14,14,0"
+                            Panel.ZIndex="2"
+                            Click="OnAdjustSpeedCancelClick"
+                            ToolTip="Close"
+                            AutomationProperties.Name="Close" />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- =============================================================== -->
+        <!-- SAVE VIDEO FRAME MODAL DIALOG                                   -->
+        <!-- =============================================================== -->
+        <Grid x:Name="SaveFrameModalOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="108"
+              Background="{DynamicResource Brush.ModalScrim}"
+              MouseLeftButtonDown="OnSaveFrameBackdropClick">
+            <Border x:Name="SaveFrameModalCard"
+                    Width="440"
+                    CornerRadius="18"
+                    Background="{DynamicResource Brush.FloatingPanel}"
+                    BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                    BorderThickness="1"
+                    Padding="0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0.5,0.5"
+                    MouseLeftButtonDown="OnSaveFrameCardClick">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="SaveFrameModalCardScale" ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
+                <Grid>
+                    <StackPanel Margin="28,24,28,24">
+                        <TextBlock Text="REVICE EDITOR"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextMuted}"
+                                   Margin="0,0,0,3" />
+                        <TextBlock Text="Save Video Frame"
+                                   FontSize="22"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   Margin="0,0,0,20" />
+
+                        <!-- Save frame as: inline editable filename -->
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,18" VerticalAlignment="Center">
+                            <TextBlock Text="Save frame as:"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextSecondary}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0" />
+                            <Button x:Name="SaveFrameFilenameLink"
+                                    Style="{StaticResource Button.FilenameLink}"
+                                    Content="Sample Video Frame.jpg"
+                                    Click="OnSaveFrameFilenameLinkClick"
+                                    ToolTip="Click to rename frame"
+                                    AutomationProperties.Name="Rename output frame file" />
+                            <TextBox x:Name="SaveFrameFilenameTextBox"
+                                     Visibility="Collapsed"
+                                     Width="190"
+                                     FontSize="13"
+                                     FontWeight="Medium"
+                                     Padding="6,3"
+                                     Background="{DynamicResource Brush.SegmentTrack}"
+                                     Foreground="{DynamicResource Brush.TextPrimary}"
+                                     BorderBrush="{DynamicResource Brush.TrimActive}"
+                                     BorderThickness="1"
+                                     KeyDown="OnSaveFrameFilenameKeyDown"
+                                     LostFocus="OnSaveFrameFilenameLostFocus"
+                                     AutomationProperties.Name="Output frame filename" />
+                        </StackPanel>
+
+                        <!-- Format row: JPG / PNG -->
+                        <Grid Margin="0,0,0,26">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Format"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center" />
+                            <Border Grid.Column="1"
+                                    Background="{DynamicResource Brush.SegmentTrack}"
+                                    CornerRadius="16"
+                                    Padding="3">
+                                <Grid x:Name="SaveFrameFormatGrid" Width="136" SizeChanged="OnSaveFrameFormatGridSizeChanged">
+                                    <Border x:Name="SaveFrameFormatIndicator"
+                                            Background="{DynamicResource Brush.SegmentIndicator}"
+                                            BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="13"
+                                            Height="28"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            IsHitTestVisible="False">
+                                        <Border.RenderTransform>
+                                            <TranslateTransform x:Name="SaveFrameFormatIndicatorTransform" X="0" />
+                                        </Border.RenderTransform>
+                                    </Border>
+                                    <UniformGrid Rows="1" Columns="2">
+                                        <RadioButton x:Name="SaveFrameJpgTab"
+                                                     GroupName="SaveFrameFormat"
+                                                     Style="{StaticResource RadioButton.SegmentOption}"
+                                                     Height="28"
+                                                     IsChecked="True"
+                                                     Checked="OnSaveFrameFormatChecked"
+                                                     Tag="0"
+                                                     Content="JPG"
+                                                     AutomationProperties.Name="JPG format" />
+                                        <RadioButton x:Name="SaveFramePngTab"
+                                                     GroupName="SaveFrameFormat"
+                                                     Style="{StaticResource RadioButton.SegmentOption}"
+                                                     Height="28"
+                                                     Checked="OnSaveFrameFormatChecked"
+                                                     Tag="1"
+                                                     Content="PNG"
+                                                     AutomationProperties.Name="PNG format" />
+                                    </UniformGrid>
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <!-- Bottom-right Cancel (red) and Save (yellow) -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="SaveFrameCancelButton"
+                                    Style="{StaticResource Button.PillCancel}"
+                                    Content="Cancel"
+                                    Margin="0,0,10,0"
+                                    Click="OnSaveFrameCancelClick"
+                                    AutomationProperties.Name="Cancel saving frame" />
+                            <Button x:Name="SaveFrameConfirmButton"
+                                    Style="{StaticResource Button.PillDone}"
+                                    Content="Save"
+                                    Click="OnSaveFrameSaveClick"
+                                    AutomationProperties.Name="Save video frame" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Button x:Name="SaveFrameCloseButton"
+                            Style="{StaticResource Button.ModalClose}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,14,14,0"
+                            Panel.ZIndex="2"
+                            Click="OnSaveFrameCancelClick"
                             ToolTip="Close"
                             AutomationProperties.Name="Close" />
                 </Grid>

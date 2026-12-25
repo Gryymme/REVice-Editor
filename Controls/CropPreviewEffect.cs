@@ -39,11 +39,11 @@ internal sealed class CropPreviewEffect : ShaderEffect
         // Convert the fitted output to the retained source rectangle before undoing
         // the geometry, then map the resulting video coordinates back to the sampler.
         var region = crop.Region;
-        double xScale = region.Width / output.Width, yScale = region.Height / output.Height;
-        var toCrop = new Projection(xScale, 0, region.X - output.X * xScale,
-            0, yScale, region.Y - output.Y * yScale, 0, 0, 1);
+        var toOutput = new Projection(1 / output.Width, 0, -output.X / output.Width,
+            0, 1 / output.Height, -output.Y / output.Height, 0, 0, 1);
+        var toCrop = new Projection(region.Width, 0, region.X, 0, region.Height, region.Y, 0, 0, 1);
         var toSurface = new Projection(input.Width, 0, input.X, 0, input.Height, input.Y, 0, 0, 1);
-        var map = toSurface * PreviewProjection(crop, displayAspect) * toCrop;
+        var map = toSurface * PreviewProjection(crop, displayAspect) * toCrop * InverseOrientation(crop) * toOutput;
         SetValue(MapXProperty, new Point4D(map.A, map.B, map.C, 0));
         SetValue(MapYProperty, new Point4D(map.D, map.E, map.F, 0));
         SetValue(MapWProperty, new Point4D(map.G, map.H, map.I, 0));

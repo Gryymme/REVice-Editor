@@ -48,9 +48,22 @@ public partial class RulerSlider : UserControl
         nameof(AccessibleLabel), typeof(string), typeof(RulerSlider),
         new PropertyMetadata("Value ruler slider", OnAccessibleLabelChanged));
 
+    public static readonly DependencyProperty DefaultValueProperty = DependencyProperty.Register(
+        nameof(DefaultValue), typeof(double), typeof(RulerSlider),
+        new PropertyMetadata(0.0, OnDefaultValuePropertyChanged));
+
     public static readonly DependencyProperty ValueSuffixProperty = DependencyProperty.Register(
         nameof(ValueSuffix), typeof(string), typeof(RulerSlider),
         new PropertyMetadata(""));
+
+    /// <summary>Optional custom readout formatter (e.g. "1.0x" for speed ruler). Null uses default integer readout.</summary>
+    public Func<double, string>? ValueFormatter { get; set; }
+
+    /// <summary>Optional predicate deciding which ticks use the prominent major gray color.</summary>
+    public Func<double, bool>? IsMajorTickPredicate { get; set; }
+
+    /// <summary>Whether to display the built-in drag-only numeric readout above the center marker.</summary>
+    public bool ShowDragReadout { get; set; } = true;
 
     public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
     public event Action? DragStarted;
@@ -147,6 +160,16 @@ public partial class RulerSlider : UserControl
         set => SetValue(AccessibleLabelProperty, value);
     }
 
+    /// <summary>Reset/default value tick marked with a small gray dot above the ruler strip.</summary>
+    public double DefaultValue
+    {
+        get => (double)GetValue(DefaultValueProperty);
+        set => SetValue(DefaultValueProperty, value);
+    }
+
+    private Ellipse? _defaultValueDot;
+    public bool IsDefaultValueDotVisible => _defaultValueDot?.Visibility == Visibility.Visible;
+
     public string ValueSuffix
     {
         get => (string)GetValue(ValueSuffixProperty);
@@ -191,8 +214,15 @@ public partial class RulerSlider : UserControl
             {
                 ruler.PositionTrackForValue((double)e.NewValue, animate: false);
             }
+            ruler.UpdateDefaultValueDotVisibility(ruler._isDragging ? ruler._liveValue : (double)e.NewValue);
             ruler.ValueChanged?.Invoke(ruler, new RoutedPropertyChangedEventArgs<double>((double)e.OldValue, (double)e.NewValue));
         }
+    }
+
+    private static void OnDefaultValuePropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is RulerSlider ruler)
+            ruler.UpdateDefaultValueDot();
     }
 
     private static void OnAccessibleLabelChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -229,7 +259,8 @@ public partial class RulerSlider : UserControl
         _liveValue = Math.Clamp(continuousValue, Minimum, Maximum);
         PositionTrackForValue(_liveValue, animate: false);
         UpdateDragReadout(_liveValue);
-        DragValueText.Visibility = Visibility.Visible;
+        UpdateDefaultValueDotVisibility(_liveValue);
+        DragValueText.Visibility = ShowDragReadout ? Visibility.Visible : Visibility.Collapsed;
         DragPreviewChanged?.Invoke(_liveValue);
     }
 
@@ -269,7 +300,7 @@ public partial class RulerSlider : UserControl
 
         TrackTranslate.BeginAnimation(TranslateTransform.XProperty, null);
         UpdateDragReadout(_liveValue);
-        DragValueText.Visibility = Visibility.Visible;
+        DragValueText.Visibility = ShowDragReadout ? Visibility.Visible : Visibility.Collapsed;
 
         if (CaptureMouse()) BeginDrag();
         else DragValueText.Visibility = Visibility.Collapsed;
@@ -298,6 +329,7 @@ public partial class RulerSlider : UserControl
         _liveValue = Math.Clamp(_dragStartValue + (deltaTicks * TickStep), Minimum, Maximum);
         PositionTrackForValue(_liveValue, animate: false);
         UpdateDragReadout(_liveValue);
+        UpdateDefaultValueDotVisibility(_liveValue);
         if (_liveValue != previous) DragPreviewChanged?.Invoke(_liveValue);
     }
 
@@ -371,6 +403,11 @@ public partial class RulerSlider : UserControl
     private void UpdateDragReadout(double continuousValue)
     {
         double nearest = SnapValue(continuousValue);
+        if (ValueFormatter != null)
+        {
+            DragValueText.Text = ValueFormatter(nearest);
+            return;
+        }
         double rounded = Math.Round(nearest);
         if (Math.Abs(rounded) < 0.0001) rounded = 0;
         string sign = rounded > 0 && ValueSuffix == "°" ? "+" : "";
@@ -393,8 +430,10 @@ public partial class RulerSlider : UserControl
         {
             double val = Minimum + (i * step);
             double x = i * spacing;
-            // Tie prominent-tick spacing to ruler values (every tenth tick, including 0).
-            bool isMajor = (Math.Abs((int)Math.Round(val)) % majorEvery == 0);
+            // Tie prominent-tick spacing to ruler values (every tenth tick, including 0), or optional predicate.
+            bool isMajor = IsMajorTickPredicate != null
+                ? IsMajorTickPredicate(val)
+                : (Math.Abs((int)Math.Round(val)) % majorEvery == 0);
 
             double tickWidth = RestingTickWidth;
             double tickHeight = RestingTickHeight;
@@ -448,6 +487,43 @@ public partial class RulerSlider : UserControl
 
         _activeTickIndex = -1;
         _hasLastCrossingCoord = false;
+
+        // Small gray dot anchored directly above the configured default-value tick
+        _defaultValueDot = new Ellipse
+        {
+            Width = 4.5,
+            Height = 4.5,
+            IsHitTestVisible = false
+        };
+        _defaultValueDot.SetResourceReference(Shape.FillProperty, "Brush.RulerTickMajor");
+        RulerTrackCanvas.Children.Add(_defaultValueDot);
+        UpdateDefaultValueDot();
+    }
+
+    private void UpdateDefaultValueDot()
+    {
+        if (_defaultValueDot == null) return;
+        double step = Math.Max(0.0001, TickStep);
+        double spacing = Math.Max(8.0, TickSpacing);
+        if (DefaultValue < Minimum - 0.001 || DefaultValue > Maximum + 0.001)
+        {
+            _defaultValueDot.Visibility = Visibility.Collapsed;
+            return;
+        }
+        double defaultIndex = (DefaultValue - Minimum) / step;
+        Canvas.SetLeft(_defaultValueDot, (defaultIndex * spacing) - (_defaultValueDot.Width / 2.0));
+        // Close to the resting tick (top at TickBaselineY - RestingTickHeight = 40.0) with a small 2.5px gap
+        Canvas.SetTop(_defaultValueDot, 33.0);
+        Panel.SetZIndex(_defaultValueDot, 1);
+        UpdateDefaultValueDotVisibility(_isDragging ? _liveValue : Value);
+    }
+
+    private void UpdateDefaultValueDotVisibility(double currentValue)
+    {
+        if (_defaultValueDot == null) return;
+        bool inRange = DefaultValue >= Minimum - 0.001 && DefaultValue <= Maximum + 0.001;
+        bool atDefault = Math.Abs(currentValue - DefaultValue) < Math.Max(0.05, TickStep * 0.15);
+        _defaultValueDot.Visibility = (inRange && !atDefault) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private double GetCurrentTickCoord(double trackX)

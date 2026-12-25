@@ -45,7 +45,7 @@ public partial class MainWindow
         string adjustFilter = AdjustmentFilters.Build(AdjustValues);
         string look = SelectedFilter;
         double intensity = CommittedFilterIntensity;
-        var inputs = _clips.Select(clip => (clip.OriginalSource.LocalPath, clip.TrimStart, clip.TrimEnd, clip.Duration, clip.Crop)).ToArray();
+        var inputs = _clips.Select(clip => (clip.OriginalSource.LocalPath, clip.TrimStart, clip.TrimEnd, clip.Duration, clip.Crop, clip.Speed)).ToArray();
         var cuts = new List<SourceCut>();
         try
         {
@@ -69,7 +69,7 @@ public partial class MainWindow
                         _exportPackets.Clear();
                     if (packets.Length <= packetCacheLimit) _exportPackets[key] = packets;
                 }
-                var cut = new SourceCut(source, input.TrimStart, end, whole, packets, adjustFilter, look, intensity, input.Crop);
+                var cut = new SourceCut(source, input.TrimStart, end, whole, packets, adjustFilter, look, intensity, input.Crop, input.Speed);
                 await Task.Run(cut.Prepare, job.Token);
                 cuts.Add(cut);
             }
@@ -229,6 +229,7 @@ public partial class MainWindow
             });
             await Task.Run(() => VideoExporter.SaveAsync(plan, destination, ((IProgress<double>)progress).Report, job.Token));
             saved = true;
+            RecordSuccessfulSave(destination);
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested)
         {

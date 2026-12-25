@@ -77,15 +77,15 @@ public partial class MainWindow
     {
         get
         {
-            var rect = _liveCropRegion ?? CurrentCrop.Region;
+            var rect = _liveCropRegion ?? CurrentCrop.DisplayRegion;
             return new Rect(rect.X, rect.Y, rect.Width, rect.Height);
         }
     }
 
     /// <summary>Custom values saved from the "Use Custom Values" modal.</summary>
     public string CustomCropUnit => CurrentCrop.Unit;
-    public string CustomCropWidthText => CurrentCrop.CustomWidth;
-    public string CustomCropHeightText => CurrentCrop.CustomHeight;
+    public string CustomCropWidthText => CurrentCrop.SwapsAxes ? CurrentCrop.CustomHeight : CurrentCrop.CustomWidth;
+    public string CustomCropHeightText => CurrentCrop.SwapsAxes ? CurrentCrop.CustomWidth : CurrentCrop.CustomHeight;
     public bool IsCustomCropModalOpen => CustomCropModalOverlay.Visibility == Visibility.Visible;
 
     public event Action<string, double>? CropTransformValueChanged;
@@ -94,9 +94,13 @@ public partial class MainWindow
     public event Action<CropCustomValues>? CustomCropValuesSaved;
     public event Action? CustomCropValuesCanceled;
 
-    /// <summary>Command and event hooks for the Crop tab Reset buttons.</summary>
+    /// <summary>Command and event hooks for the Crop tab Reset, Mirror Video, and Rotate actions.</summary>
     public ICommand? ResetCropCommand { get; set; }
     public event EventHandler? CropResetRequested;
+    public ICommand? MirrorVideoCommand { get; set; }
+    public event EventHandler? MirrorVideoRequested;
+    public ICommand? RotateVideoCommand { get; set; }
+    public event EventHandler? RotateVideoRequested;
 
     private bool _isClosingCustomCropModal;
     private bool _isHoveringGroupSwitch;
@@ -163,6 +167,33 @@ public partial class MainWindow
             CropTransformButtonsRow.Children.Add(btn);
         }
 
+        // Separate Mirror Video and Rotate (90° CCW) actions before the divider
+        CropTransformButtonsRow.Children.Add(CreateCropActionButton(
+            name: "CropMirrorVideoButton",
+            label: "Mirror Video",
+            hoverLabel: "MIRROR VIDEO",
+            icon: CreateMirrorIcon(),
+            margin: new Thickness(12, 0, 0, 0),
+            onClick: () =>
+            {
+                if (MirrorVideoCommand?.CanExecute(null) == true)
+                    MirrorVideoCommand.Execute(null);
+                MirrorVideoRequested?.Invoke(this, EventArgs.Empty);
+            }));
+
+        CropTransformButtonsRow.Children.Add(CreateCropActionButton(
+            name: "CropRotateVideoButton",
+            label: "Rotate",
+            hoverLabel: "ROTATE",
+            icon: CreateRotateQuarterTurnIcon(),
+            margin: new Thickness(12, 0, 0, 0),
+            onClick: () =>
+            {
+                if (RotateVideoCommand?.CanExecute(null) == true)
+                    RotateVideoCommand.Execute(null);
+                RotateVideoRequested?.Invoke(this, EventArgs.Empty);
+            }));
+
         CropTransformButtonsRow.Children.Add(CreateCropGroupDivider(leftMargin: 12, rightMargin: 12));
 
         var switchBtn = CreateCropGroupSwitchButton(
@@ -218,6 +249,100 @@ public partial class MainWindow
         CropPresetsRow.Children.Add(rotateSwitchBtn);
 
         CropPresetsRow.Children.Add(CreateCropResetButton(margin: new Thickness(10, 0, 0, 0)));
+    }
+
+    private Button CreateCropActionButton(string name, string label, string hoverLabel, UIElement icon, Thickness margin, Action onClick)
+    {
+        var btn = new Button
+        {
+            Name = name,
+            Style = (Style)FindResource("Button.AdjustCircleAction"),
+            Margin = margin,
+            ToolTip = label,
+            Tag = label,
+            Content = icon
+        };
+        AutomationProperties.SetName(btn, label);
+        btn.Click += (_, _) => onClick();
+        btn.MouseEnter += (_, _) =>
+        {
+            _isHoveringGroupSwitch = true;
+            _hoveredGroupSwitchLabel = hoverLabel;
+            UpdateCropLabelDisplay();
+        };
+        btn.MouseLeave += (_, _) =>
+        {
+            _isHoveringGroupSwitch = false;
+            _hoveredGroupSwitchLabel = null;
+            UpdateCropLabelDisplay();
+        };
+        btn.GotKeyboardFocus += (_, _) =>
+        {
+            _isHoveringGroupSwitch = true;
+            _hoveredGroupSwitchLabel = hoverLabel;
+            UpdateCropLabelDisplay();
+        };
+        btn.LostKeyboardFocus += (_, _) =>
+        {
+            _isHoveringGroupSwitch = false;
+            _hoveredGroupSwitchLabel = null;
+            UpdateCropLabelDisplay();
+        };
+        return btn;
+    }
+
+    private static UIElement CreateMirrorIcon()
+    {
+        var canvas = new Canvas { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var fgBinding = new System.Windows.Data.Binding(nameof(Control.Foreground))
+        {
+            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
+        };
+        var axis = new Line { X1 = 10, Y1 = 2.5, X2 = 10, Y2 = 17.5, StrokeThickness = 1.4, StrokeDashArray = new DoubleCollection { 2, 1.8 } };
+        axis.SetBinding(Shape.StrokeProperty, fgBinding);
+        var leftTri = new Polygon
+        {
+            Points = new PointCollection { new(8, 5), new(2.5, 15), new(8, 15) },
+            StrokeThickness = 1.4,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        leftTri.SetBinding(Shape.StrokeProperty, fgBinding);
+        leftTri.SetBinding(Shape.FillProperty, fgBinding);
+        var rightTri = new Polygon
+        {
+            Points = new PointCollection { new(12, 5), new(17.5, 15), new(12, 15) },
+            StrokeThickness = 1.4,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        rightTri.SetBinding(Shape.StrokeProperty, fgBinding);
+        canvas.Children.Add(axis);
+        canvas.Children.Add(leftTri);
+        canvas.Children.Add(rightTri);
+        return canvas;
+    }
+
+    private static UIElement CreateRotateQuarterTurnIcon()
+    {
+        var path = new Path
+        {
+            Width = 20,
+            Height = 20,
+            Stretch = Stretch.Uniform,
+            StrokeThickness = 1.5,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Data = Geometry.Parse(
+                "M 7.5,9.5 L 15.5,9.5 Q 17,9.5 17,11 L 17,16 Q 17,17.5 15.5,17.5 L 7.5,17.5 Q 6,17.5 6,16 L 6,11 Q 6,9.5 7.5,9.5 Z " +
+                "M 11.5,6.5 A 5.2,5.2 0 0 0 5.5,3.2 L 7.8,1.2 M 5.5,3.2 L 7.8,5.4")
+        };
+        path.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
+        {
+            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
+        });
+        return path;
     }
 
     internal static UIElement CreateResetIcon()
@@ -751,20 +876,30 @@ public partial class MainWindow
     private Rect CropSurfaceBounds() =>
         UniformImageBounds(PreviewMediaHost.ActualWidth, PreviewMediaHost.ActualHeight, SourceCropAspect);
 
-    private Rect CropOutputBounds(CropRegion region)
+    private Rect CropOutputBounds(CropState crop)
     {
-        var input = CropSurfaceBounds();
-        var output = UniformImageBounds(input.Width, input.Height, SourceCropAspect * region.Width / region.Height);
+        double aspect = crop.InDisplayAxes(SourceCropAspect) ?? 1;
+        var input = UniformImageBounds(PreviewMediaHost.ActualWidth, PreviewMediaHost.ActualHeight, aspect);
+        var region = crop.DisplayRegion;
+        var output = UniformImageBounds(input.Width, input.Height, aspect * region.Width / region.Height);
         output.Offset(input.X, input.Y);
         return output;
     }
 
-    private void OnCropPreviewSurfaceSizeChanged(object sender, SizeChangedEventArgs e) => UpdateCropPreviewEffect();
+    private void OnCropPreviewSurfaceSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateCropPreviewEffect();
+        PositionCapturedPhotoPreview();
+    }
 
-    private void UpdateCropPreviewEffect()
+    private void UpdateCropPreviewEffect(bool showRetainedFrame = false)
     {
         var crop = _liveCropAngle is { } angle ? CurrentCrop.WithAngle(SelectedCropTransform, angle) : CurrentCrop;
-        if (ShowCropCanvas) crop = crop with { Region = CropRegion.Full };
+        var horizontal = crop.SwapsAxes ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+        var vertical = crop.SwapsAxes ? VerticalAlignment.Stretch : VerticalAlignment.Center;
+        PopulatedPreviewLayer.HorizontalAlignment = horizontal;
+        PopulatedPreviewLayer.VerticalAlignment = vertical;
+        if (ShowCropCanvas && !showRetainedFrame) crop = crop with { Region = CropRegion.Full };
         if (_activeClip == null || !crop.IsEdited)
         {
             PreviewMediaHost.Effect = null;
@@ -781,7 +916,7 @@ public partial class MainWindow
         Rect Normalize(Rect r) => new(r.X / surface.Width, r.Y / surface.Height,
             r.Width / surface.Width, r.Height / surface.Height);
         _cropPreviewEffect ??= new CropPreviewEffect();
-        _cropPreviewEffect.SetGeometry(crop, aspect, Normalize(CropSurfaceBounds()), Normalize(CropOutputBounds(crop.Region)));
+        _cropPreviewEffect.SetGeometry(crop, aspect, Normalize(CropSurfaceBounds()), Normalize(CropOutputBounds(crop)));
         PreviewMediaHost.Effect = _cropPreviewEffect;
         _displayCrop = presentation;
     }
@@ -821,6 +956,24 @@ public partial class MainWindow
     }
 
     private bool CanEditCrop => _activeClip != null && _playbackItem != null;
+
+    private void ChangeClipOrientation(bool rotate)
+    {
+        if (_selectedClip is not { } clip || _restoringHistory) return;
+        CancelCropGestures();
+        var crop = clip.Crop;
+        // The mirror is on the displayed horizontal axis. Compose a turn in that same space.
+        var edited = rotate
+            ? crop with { QuarterTurns = (crop.QuarterTurns + (crop.Mirrored ? 3 : 1)) % 4 }
+            : crop with { Mirrored = !crop.Mirrored };
+        if (clip == _playbackItem)
+            CommitCrop(edited);
+        else
+        {
+            RecordCurrentStateForUndo();
+            clip.Crop = edited;
+        }
+    }
 
     private void ResetTimelineCrops()
     {
@@ -886,6 +1039,10 @@ public partial class MainWindow
 
     private double SourceCropAspect => _playbackItem is { VideoWidth: > 0, VideoHeight: > 0 } clip
         ? (double)clip.VideoWidth / clip.VideoHeight : 1;
+    private double DisplayCropAspect => CurrentCrop.InDisplayAxes(SourceCropAspect) ?? 1;
+    private (int Width, int Height) DisplayCropSize => _playbackItem is { } clip
+        ? CurrentCrop.SwapsAxes ? (clip.VideoHeight, clip.VideoWidth) : (clip.VideoWidth, clip.VideoHeight)
+        : (0, 0);
 
     private void OnCropPresetChecked(object sender, RoutedEventArgs e)
     {
@@ -904,9 +1061,9 @@ public partial class MainWindow
     private void ApplyCropPreset(string name)
     {
         if (!CanEditCrop) return;
-        double? ratio = name == "ORIGINAL" ? SourceCropAspect : CropDefs.First(def => def.Name == name).Ratio;
-        CropRegion rect = ratio.HasValue ? CropRegion.Fit(ratio.Value / SourceCropAspect) : CurrentCrop.Region;
-        var crop = CurrentCrop with { Preset = name, Ratio = ratio, Region = rect };
+        double? ratio = name == "ORIGINAL" ? DisplayCropAspect : CropDefs.First(def => def.Name == name).Ratio;
+        CropRegion rect = ratio.HasValue ? CropRegion.Fit(ratio.Value / DisplayCropAspect) : CurrentCrop.DisplayRegion;
+        var crop = CurrentCrop with { Preset = name, Ratio = CurrentCrop.InDisplayAxes(ratio), Region = CurrentCrop.ToSourceRegion(rect) };
         if (crop == CurrentCrop) return;
         CommitCrop(crop);
         CropPresetSelected?.Invoke(name);
@@ -931,7 +1088,7 @@ public partial class MainWindow
         if (show) UpdatePreviewCropOverlay();
     }
 
-    private Rect CropImageBounds() => UniformImageBounds(CropPreviewOverlay.ActualWidth, CropPreviewOverlay.ActualHeight, SourceCropAspect);
+    private Rect CropImageBounds() => UniformImageBounds(CropPreviewOverlay.ActualWidth, CropPreviewOverlay.ActualHeight, DisplayCropAspect);
 
     private static Rect UniformImageBounds(double width, double height, double aspect)
     {
@@ -1002,17 +1159,18 @@ public partial class MainWindow
         if (!CanEditCrop || sender is not Thumb { Tag: string tag } thumb) return;
         _cropDragThumb = thumb;
         _activeCropDragHandle = tag;
-        _cropDragStartRect = CurrentCrop.Region;
+        _cropDragStartRect = CurrentCrop.DisplayRegion;
         _cropDragStartPoint = CropPointer();
         BeginCropEdit();
     }
 
     private void OnCropHandleDragDelta(object sender, DragDeltaEventArgs e)
     {
-        if (_activeCropDragHandle is not { } handle || _playbackItem is not { } clip) return;
+        if (_activeCropDragHandle is not { } handle || _playbackItem == null) return;
         Vector delta = CropPointer() - _cropDragStartPoint;
-        _liveCropRegion = _cropDragStartRect.Drag(handle, delta.X, delta.Y, clip.Crop.Ratio / SourceCropAspect,
-            2.0 / Math.Max(1, clip.VideoWidth), 2.0 / Math.Max(1, clip.VideoHeight));
+        var (width, height) = DisplayCropSize;
+        _liveCropRegion = _cropDragStartRect.Drag(handle, delta.X, delta.Y, CurrentCrop.InDisplayAxes(CurrentCrop.Ratio) / DisplayCropAspect,
+            2.0 / Math.Max(1, width), 2.0 / Math.Max(1, height));
         UpdatePreviewCropOverlay();
         CropRectChanged?.Invoke(CropRectNormalized);
     }
@@ -1024,7 +1182,7 @@ public partial class MainWindow
         _activeCropDragHandle = null;
         var rect = _liveCropRegion;
         _liveCropRegion = null;
-        if (!e.Canceled && rect is { } region) CommitCrop(CurrentCrop with { Region = region });
+        if (!e.Canceled && rect is { } region) CommitCrop(CurrentCrop with { Region = CurrentCrop.ToSourceRegion(region) });
         UpdatePreviewCropOverlay();
         CropRectChanged?.Invoke(CropRectNormalized);
         FinishCropEdit();
@@ -1124,8 +1282,9 @@ public partial class MainWindow
         string unit = PendingCustomCropUnit;
         string width = CustomCropWidthTextBox.Text.Trim();
         string height = CustomCropHeightTextBox.Text.Trim();
-        CommitCrop(CurrentCrop with { Preset = "CUSTOM", Region = rect, Ratio = ratio,
-            Unit = unit, CustomWidth = width, CustomHeight = height });
+        CommitCrop(CurrentCrop with { Preset = "CUSTOM", Region = CurrentCrop.ToSourceRegion(rect),
+            Ratio = CurrentCrop.InDisplayAxes(ratio), Unit = unit,
+            CustomWidth = CurrentCrop.SwapsAxes ? height : width, CustomHeight = CurrentCrop.SwapsAxes ? width : height });
         CropPresetSelected?.Invoke("CUSTOM");
         CropRectChanged?.Invoke(CropRectNormalized);
         CustomCropValuesSaved?.Invoke(new CropCustomValues(unit, width, height));
@@ -1153,7 +1312,8 @@ public partial class MainWindow
     {
         rect = default;
         ratio = 0;
-        if (_playbackItem is not { VideoWidth: > 0, VideoHeight: > 0 } clip ||
+        var (frameWidth, frameHeight) = DisplayCropSize;
+        if (frameWidth <= 0 || frameHeight <= 0 ||
             !TryParseCropNumber(CustomCropWidthTextBox.Text, out double width) || width <= 0 ||
             !TryParseCropNumber(CustomCropHeightTextBox.Text, out double height) || height <= 0) return false;
         ratio = width / height;
@@ -1162,13 +1322,13 @@ public partial class MainWindow
         {
             if (!CustomCropWidthTextBox.Text.Trim().All(char.IsAsciiDigit) ||
                 !CustomCropHeightTextBox.Text.Trim().All(char.IsAsciiDigit) ||
-                width > clip.VideoWidth || height > clip.VideoHeight) return false;
-            double w = width / clip.VideoWidth, h = height / clip.VideoHeight;
+                width > frameWidth || height > frameHeight) return false;
+            double w = width / frameWidth, h = height / frameHeight;
             rect = new((1 - w) / 2, (1 - h) / 2, w, h);
             return true;
         }
-        rect = CropRegion.Fit(ratio / SourceCropAspect);
-        return rect.Width * clip.VideoWidth >= 1 && rect.Height * clip.VideoHeight >= 1;
+        rect = CropRegion.Fit(ratio / DisplayCropAspect);
+        return rect.Width * frameWidth >= 1 && rect.Height * frameHeight >= 1;
     }
 
     private void ValidateCustomCropInputs()
@@ -1176,7 +1336,7 @@ public partial class MainWindow
         CustomCropSaveButton.IsEnabled = TryReadCustomCrop(out _, out _);
         CustomCropUnitHint.Text = PendingCustomCropUnit switch
         {
-            "Pixels" when _playbackItem is { } clip => $"Enter whole numbers up to {clip.VideoWidth} × {clip.VideoHeight}.",
+            "Pixels" when _playbackItem != null => $"Enter whole numbers up to {DisplayCropSize.Width} × {DisplayCropSize.Height}.",
             "Inches" or "Centimeters" => "These values set proportions. Video has no assumed pixel density.",
             _ => "Width and height set the proportions of the crop."
         };

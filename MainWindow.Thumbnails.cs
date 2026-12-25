@@ -69,8 +69,9 @@ public partial class MainWindow
             int index = visible.Length <= stripBudget ? i : (int)((long)i * (visible.Length - 1) / (stripBudget - 1));
             var clip = visible[index];
             if (clip.Slots.Length == 0) continue;
-            double tile = clip.Duration * _filmstripScale / clip.Slots.Length;
-            double sourceLeft = clip.StripLeft - clip.ShownStart * _filmstripScale;
+            double scale = SourceStripScale(clip);
+            double tile = clip.Duration * scale / clip.Slots.Length;
+            double sourceLeft = clip.StripLeft - clip.ShownStart * scale;
             int[] visibleSlots = clip.Slots.Where((_, index) =>
                 sourceLeft + (index + 1) * tile > Math.Max(left, clip.StripLeft) &&
                 sourceLeft + index * tile <= Math.Min(right, clip.StripRight)).ToArray();
@@ -153,5 +154,6 @@ public partial class MainWindow
         clip.Compatibility?.Dispose();
         clip.StereoPreview?.Dispose();
         clip.MonoPreview?.Dispose();
+        DisposeSpeedPreview(clip);
     }
 }

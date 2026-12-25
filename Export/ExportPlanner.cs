@@ -31,6 +31,7 @@ internal static class ExportPlanner
             blocked = "The clips have different track layouts. This sequence cannot be joined without adding or removing tracks.";
         var notices = new List<string>();
         var chapters = RemapChapters(cuts, settings.Container, notices);
+        bool speedChanged = cuts.Any(cut => cut.Speed != 1);
 
         var videos = cuts.Select(cut => (cut.Length, Track: cut.Source.Tracks.First(t => t.Kind == "video"), cut.Crop)).ToArray();
         var dimensions = videos.GroupBy(x => CropGeometry.Canvas(x.Track, x.Crop))
@@ -49,8 +50,9 @@ internal static class ExportPlanner
         string codec = settings.Codec ?? (CanEncode(common, settings.Container, encoders) ? common : "h264");
         string encoder = Encoder(codec);
         bool variable = !settings.Custom && settings.Container == "mkv" && codec == "h264";
-        int target = settings.Custom ? 0 : (int)Math.Clamp(cuts.SelectMany(cut => cut.Source.Tracks
-            .Where(track => track.Kind == "video").Select(track => track.Bitrate > 0 ? track.Bitrate : cut.TrackCut(track.Index).Size * 8 / cut.Length)).Max(), 0, int.MaxValue);
+        // Source average bitrate assumes source cadence. Use the existing quality preset for retimed video.
+        int target = settings.Custom || speedChanged ? 0 : (int)Math.Clamp(cuts.SelectMany(cut => cut.Source.Tracks
+            .Where(track => track.Kind == "video").Select(track => track.Bitrate > 0 ? track.Bitrate : cut.TrackCut(track.Index).Size * 8 / cut.SourceLength)).Max(), 0, int.MaxValue);
         var video = new VideoSettings(codec, encoder, width, height, rate, settings.Custom ? settings.Quality : 2, variable, target);
         var streams = new List<StreamPlan>();
         if (joinable)
@@ -79,12 +81,18 @@ internal static class ExportPlanner
                 if (first.Kind == "video" && cuts.Any(cut => cut.Crop?.IsEdited == true))
                     reason = reason.Length == 0 ? "Crop geometry is applied to retained footage"
                         : reason + ", and Crop geometry is applied to retained footage";
+                if (speedChanged && first.Kind is ("video" or "audio"))
+                {
+                    string speedReason = first.Kind == "audio" ? "clip speed changes require pitch-preserving audio retiming"
+                        : "clip speed changes require retiming video";
+                    reason = reason.Length == 0 ? speedReason : $"{reason}, and {speedReason}";
+                }
 
                 var languages = tracks.Select(track => track.Language).Where(value => value.Length > 0).Distinct().ToArray();
                 var titles = tracks.Select(track => track.Title).Where(value => value.Length > 0).Distinct().ToArray();
                 if (languages.Length > 1 || titles.Length > 1 || tracks.Any(track => track.Tags != first.Tags))
                     notices.Add($"Track {i + 1} has conflicting labels or dispositions. The output uses the first specified language and title and the first clip's dispositions.");
-                if ((cuts.Length > 1 || !cuts[0].Whole) && first.Kind is not ("video" or "audio"))
+                if ((cuts.Length > 1 || !cuts[0].Whole || speedChanged) && first.Kind is not ("video" or "audio"))
                     blocked ??= $"Track {i + 1} ({first.Kind}) requires timestamp remapping for this edit. This path cannot preserve it.";
                 if (reason.Length > 0 && first.Kind is not ("video" or "audio"))
                     blocked ??= $"Track {i + 1} ({first.Kind}) cannot be preserved because {reason}.";
@@ -155,7 +163,8 @@ internal static class ExportPlanner
 
         string quality = target > 0 ? $"target {target / 1_000_000.0:F2} Mb/s" :
             video.Quality switch { 0 => "smaller", 2 => "higher quality", _ => "balanced quality" };
-        string timing = video.Variable ? "original cadence (variable frame timing)" : $"{RateLabel(rate)} fps fixed";
+        string timing = video.Variable ? speedChanged ? "retimed cadence (variable frame timing)"
+            : "original cadence (variable frame timing)" : $"{RateLabel(rate)} fps fixed";
         string suggestion = streams.Any(s => s.Kind == "video" && !s.Copy)
             ? $"{codec.ToUpperInvariant()}, {width} × {height}, {timing}, {quality}."
             : "Copy compatible video with original frame timing.";
@@ -179,7 +188,8 @@ internal static class ExportPlanner
                 }
                 double start = Math.Max(chapter.Start - cut.Source.Start, cut.In);
                 double end = Math.Min(chapter.End - cut.Source.Start, cut.Out);
-                if (end > start) chapters.Add(new ExportChapter(offset + start - cut.In, offset + end - cut.In, chapter.Title));
+                if (end > start) chapters.Add(new ExportChapter(offset + (start - cut.In) / cut.Speed,
+                    offset + (end - cut.In) / cut.Speed, chapter.Title));
             }
             offset += cut.Length;
         }
@@ -282,7 +292,9 @@ internal static class ExportPlanner
                 }
                 else
                 {
-                    double samples = (double)video.Width * video.Height * ExportTools.Rate(video.Rate) * cut.Length / 8;
+                    double cadence = video.Variable && cut.Speed != 1 && track.FramesPerSecond > 0
+                        ? track.FramesPerSecond * cut.Speed : ExportTools.Rate(video.Rate);
+                    double samples = (double)video.Width * video.Height * cadence * cut.Length / 8;
                     double codecFactor = video.Codec == "h264" ? 1 : .75;
                     var range = video.Quality switch { 0 => (.04, .10), 2 => (.10, .28), _ => (.06, .19) };
                     low += samples * range.Item1 * codecFactor;

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using REViceEditor.Export;
 
 namespace REViceEditor.Controls;
 
@@ -9,10 +10,41 @@ internal sealed class CompatiblePreview : IDisposable
     private static readonly string FfmpegPath = Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe");
     private readonly string _path;
 
-    private CompatiblePreview(string path) => _path = path;
+    private CompatiblePreview(string path, double sourceRate = 1)
+    {
+        _path = path;
+        SourceRate = sourceRate;
+    }
 
     public static bool IsAvailable => File.Exists(FfmpegPath);
     public Uri PlaybackUri => new(_path);
+    public double SourceRate { get; }
+
+    public static async Task<CompatiblePreview> PrepareSpeedAsync(string original, double rate, int channels, CancellationToken token)
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "preview-cache");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, $"{Guid.NewGuid():N}.mp4");
+        var preview = new CompatiblePreview(path, rate);
+        string speed = ExportTools.Number(rate);
+        try
+        {
+            var tempo = await ExportTools.AudioTempoFiltersAsync(rate, flushTail: false, token).ConfigureAwait(false);
+            await ExportTools.RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-n", "-filter_threads", "2",
+                "-protocol_whitelist", "file", "-i", original, "-map", "0:V:0", "-map", "0:a:0?",
+                "-vf", $"settb=AVTB,setpts=PTS/{speed},fps='clip(source_fps*{speed},3,60)',scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads:v", "2",
+                "-af", string.Join(',', tempo), "-c:a", "aac", "-ac", $"{channels}", "-b:a", "160k",
+                "-map_metadata", "-1", "-map_chapters", "-1", path], token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return preview;
+        }
+        catch
+        {
+            preview.Dispose();
+            throw;
+        }
+    }
 
     public static async Task<CompatiblePreview> PrepareAsync(string originalSourcePath, CancellationToken token, int audioChannels = 2, bool matroskaOnly = true)
     {

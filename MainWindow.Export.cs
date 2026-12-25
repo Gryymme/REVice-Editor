@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 using REViceEditor.Export;
 
@@ -16,26 +17,41 @@ public partial class MainWindow
     private CancellationTokenSource? _exportJob;
     private SourceCut[]? _exportCuts;
     private ExportPlan? _displayedExportPlan;
-    private string? _alternateContainer;
+    private string? _lastSavedExportPath;
     private bool _closeAfterExport;
     private bool _applyingExportSuggestion;
+
+    internal ExportPlan? ActiveExportPlan => _displayedExportPlan;
+
+    private void SetExportStatus(string message)
+    {
+        ExportStatusText.Text = message;
+        ExportStatusText.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void SetOpenLocationVisible(string? savedPath)
+    {
+        _lastSavedExportPath = savedPath;
+        ExportOpenLocationButton.Visibility = !string.IsNullOrEmpty(savedPath) && File.Exists(savedPath)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
 
     private async void InspectExportInputs()
     {
         CancelExportInspection();
-        ExportStatusText.Text = "";
-        ExportPlanText.Text = "";
+        SetExportStatus("");
+        SetOpenLocationVisible(null);
         ExportSizeText.Text = "Unavailable";
-        ExportAlternativeButton.Visibility = Visibility.Collapsed;
         SaveConfirmButton.IsEnabled = false;
         if (_clips.Count == 0)
         {
-            ExportPlanText.Text = "Open a video to save.";
+            SetExportStatus("Open a video to save.");
             return;
         }
         if (!ExportTools.Available)
         {
-            ExportPlanText.Text = "Save needs ffmpeg.exe and ffprobe.exe beside the editor.";
+            SetExportStatus("Save needs ffmpeg.exe and ffprobe.exe beside the editor.");
             return;
         }
 
@@ -82,7 +98,7 @@ public partial class MainWindow
         {
             if (_exportInspection != job) return;
             ExportSizeText.Text = "Unavailable";
-            ExportPlanText.Text = error.Message;
+            SetExportStatus(error.Message);
         }
         finally
         {
@@ -123,18 +139,35 @@ public partial class MainWindow
 
     private ExportSettings CurrentExportSettings()
     {
+        bool custom = _selectedSaveQualityIndex == 1;
         int resolution = SaveResolutionCombo.SelectedIndex switch { 1 => 720, 2 => 1080, 3 => 1440, 4 => 2160, _ => 0 };
         string? rate = SaveFrameRateCombo.SelectedIndex switch
         {
             1 => "24", 2 => "30", 3 => "60", 4 => "24000/1001", 5 => "30000/1001", 6 => "60000/1001", _ => null
         };
         string? codec = SaveCodecCombo.SelectedIndex switch { 1 => "h264", 2 => "hevc", 3 => "vp9", _ => null };
+        bool keepCompatibleVideo = custom && SaveCodecCombo.SelectedIndex == 4 && resolution == 0 && rate == null && SaveQualityCombo.SelectedIndex == 1;
         double effectiveVolume = IsAudioMuted ? 0.0 : Math.Clamp(AudioVolume / 100.0, 0.0, 1.0);
-        return _selectedSaveQualityIndex == 0
-            ? new ExportSettings(SaveContainer.ToLowerInvariant(), false, AudioVolume: effectiveVolume, AudioChannelMode: AudioChannelMode)
-            : new ExportSettings(SaveContainer.ToLowerInvariant(), true, resolution, rate, SaveQualityCombo.SelectedIndex, codec,
-                KeepCompatibleVideo: SaveCodecCombo.SelectedIndex == 4 && resolution == 0 && rate == null && SaveQualityCombo.SelectedIndex == 1,
-                AudioVolume: effectiveVolume, AudioChannelMode: AudioChannelMode);
+
+        string container = _exportCuts != null && _exportEncoders != null
+            ? ExportPlanner.ChooseContainer(
+                _exportCuts,
+                custom,
+                custom ? resolution : 0,
+                custom ? rate : null,
+                custom ? SaveQualityCombo.SelectedIndex : 1,
+                custom ? codec : null,
+                keepCompatibleVideo,
+                effectiveVolume,
+                AudioChannelMode,
+                _exportEncoders)
+            : SaveContainer.ToLowerInvariant();
+
+        return custom
+            ? new ExportSettings(container, true, resolution, rate, SaveQualityCombo.SelectedIndex, codec,
+                KeepCompatibleVideo: keepCompatibleVideo,
+                AudioVolume: effectiveVolume, AudioChannelMode: AudioChannelMode)
+            : new ExportSettings(container, false, AudioVolume: effectiveVolume, AudioChannelMode: AudioChannelMode);
     }
 
     private void RefreshExportPlan()
@@ -142,50 +175,47 @@ public partial class MainWindow
         if (_applyingExportSuggestion || _exportCuts == null || _exportEncoders == null || _exportJob != null) return;
         var plan = ExportPlanner.Create(_exportCuts, CurrentExportSettings(), _exportEncoders);
         _displayedExportPlan = plan;
-        _alternateContainer = null;
-        if (!plan.Settings.Custom && (plan.NeedsApproval || plan.Blocked != null))
-        {
-            _alternateContainer = new[] { "mkv", "mp4", "mov" }.Where(c => c != plan.Settings.Container)
-                .FirstOrDefault(c =>
-                {
-                    var candidate = ExportPlanner.Create(_exportCuts, new ExportSettings(c, false,
-                        AudioVolume: plan.Settings.AudioVolume, AudioChannelMode: plan.Settings.AudioChannelMode), _exportEncoders);
-                    return candidate.Blocked == null && !candidate.NeedsApproval && candidate.Chapters.Length >= plan.Chapters.Length;
-                });
-        }
-
-        var notes = new List<string>();
-        if (plan.Converts)
-        {
-            string action = plan.Cuts.Length > 1 ? "High-quality join" : "High-quality export";
-            notes.Add(plan.Settings.Custom ? plan.Suggestion : $"{action} · {plan.Suggestion}");
-            notes.AddRange(plan.Streams.Select(StreamDescription));
-            foreach (var audio in plan.Streams.Where(s => !s.Copy && s.Kind == "audio"))
-                notes.Add($"Track {audio.Track + 1} output: {audio.Codec.ToUpperInvariant()}, {audio.Channels} channels ({audio.Layout}), {audio.SampleRate} Hz, {ExportPlanner.AudioDescription(audio)}.");
-        }
-        else notes.Add($"Copies {plan.Streams.Length} original track(s) over {plan.Duration:F2} seconds with source timing.");
-        if (plan.Chapters.Length > 0) notes.Add($"Preserves {plan.Chapters.Length} chapter(s) on the edited timeline.");
-        if (plan.ReviewNotice.Length > 0) notes.Add(plan.ReviewNotice);
-        if (plan.NeedsApproval && plan.Blocked == null) notes.Add("Clicking Save authorizes this plan.");
-        ExportPlanText.Text = plan.Blocked ?? string.Join("\n", notes);
+        UpdateSaveFilenameDisplay();
         ExportSizeText.Text = plan.Size;
-        ExportAlternativeButton.Visibility = _alternateContainer != null ? Visibility.Visible : Visibility.Collapsed;
-        if (_alternateContainer is { } alternate)
-            ExportAlternativeButton.Content = $"Use {alternate.ToUpperInvariant()} to copy streams";
+        SetExportStatus(plan.Blocked ?? "");
+        SetOpenLocationVisible(null);
         SaveConfirmButton.IsEnabled = plan.Blocked == null;
     }
 
-    private static string StreamDescription(StreamPlan stream) => stream.Copy
-        ? $"Track {stream.Track + 1} {stream.Kind}: copy {stream.InputCodec}"
-        : $"Track {stream.Track + 1} {stream.Kind}: encode as {stream.Codec.ToUpperInvariant()} because {stream.Reason}.";
+    private async void OnExportSaveClick(object sender, RoutedEventArgs e) =>
+        await ExportVideoAsync(launchClipClipGo: false, clipClipGoExePath: null);
 
-    private void OnExportAlternativeClick(object sender, RoutedEventArgs e)
+    private async void OnOpenClipClipGoClick(object sender, RoutedEventArgs e)
     {
-        if (_alternateContainer is { } container)
-            (container == "mkv" ? ContainerMkvTab : container == "mov" ? ContainerMovTab : ContainerMp4Tab).IsChecked = true;
+        if (_exportJob != null) return;
+
+        // Check for a usable ClipClipGO installation BEFORE showing a destination picker or starting export.
+        string? exePath = ClipClipGoLauncher.FindExecutable();
+        if (exePath == null)
+        {
+            SetOpenLocationVisible(null);
+            try
+            {
+                ClipClipGoLauncher.OpenReleasesPage();
+                SetExportStatus("ClipClipGO is not installed. Opened the Releases page in your browser — install it and click Open ClipClipGO again.");
+            }
+            catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
+            {
+                SetExportStatus($"ClipClipGO is not installed, and Windows couldn't open the Releases page: {ClipClipGoLauncher.ReleasesUrl}");
+            }
+            return;
+        }
+
+        await ExportVideoAsync(launchClipClipGo: true, clipClipGoExePath: exePath);
     }
 
-    private async void OnExportSaveClick(object sender, RoutedEventArgs e)
+    private void OnExportOpenLocationClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(_lastSavedExportPath) && File.Exists(_lastSavedExportPath))
+            ClipClipGoLauncher.RevealFile(_lastSavedExportPath);
+    }
+
+    private async Task ExportVideoAsync(bool launchClipClipGo, string? clipClipGoExePath)
     {
         if (_exportJob != null) return;
         if (_displayedExportPlan is not { } plan || plan.Settings != CurrentExportSettings())
@@ -193,7 +223,11 @@ public partial class MainWindow
             RefreshExportPlan();
             return;
         }
-        if (plan.Blocked != null) return;
+        if (plan.Blocked != null)
+        {
+            SetExportStatus(plan.Blocked);
+            return;
+        }
 
         CommitInlineFilenameEdit();
         string extension = plan.Settings.Container;
@@ -209,23 +243,27 @@ public partial class MainWindow
         string destination = picker.FileName;
         if (!string.Equals(Path.GetExtension(destination), "." + extension, StringComparison.OrdinalIgnoreCase) || File.Exists(destination))
         {
-            ExportStatusText.Text = $"Choose a new .{extension} filename. Existing files are preserved.";
+            SetExportStatus($"Choose a new .{extension} filename. Existing files are preserved.");
             return;
         }
 
-        // Plan is displayed directly in the Save Video dialog before Save is clicked; no second approval prompt.
+        // Plan is computed and validated internally before Save is clicked; no second approval prompt.
         var job = new CancellationTokenSource();
         _exportJob = job;
-        ExportProgress.Value = 0;
-        ExportProgress.Visibility = Visibility.Visible;
-        ExportStatusText.Text = "Saving…";
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        SetOpenLocationVisible(null);
+        SetExportStatus("");
+        ShowExportProgressModal(launchClipClipGo);
         SetExportOptionsEnabled(false);
         bool saved = false;
         try
         {
             var progress = new Progress<double>(value =>
             {
-                if (_exportJob == job) ExportProgress.Value = value;
+                if (_exportJob != job) return;
+                ExportProgress.Value = value;
+                if (!job.IsCancellationRequested)
+                    ExportEtaText.Text = FormatRemainingTime(value, stopwatch.Elapsed);
             });
             await Task.Run(() => VideoExporter.SaveAsync(plan, destination, ((IProgress<double>)progress).Report, job.Token));
             saved = true;
@@ -233,41 +271,107 @@ public partial class MainWindow
         }
         catch (OperationCanceledException) when (job.IsCancellationRequested)
         {
-            ExportStatusText.Text = "Export canceled. Your edit is ready to retry.";
+            SetExportStatus("Export canceled. Your edit is ready to retry.");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidDataException or System.Text.Json.JsonException)
         {
-            ExportStatusText.Text = error.Message;
+            SetExportStatus(error.Message);
         }
         finally
         {
+            stopwatch.Stop();
             _exportJob = null;
             job.Dispose();
+            HideExportProgressModal();
             SetExportOptionsEnabled(true);
-            ExportProgress.Visibility = Visibility.Collapsed;
         }
 
         if (_closeAfterExport)
         {
             _closeAfterExport = false;
             Close();
+            return;
         }
-        else if (saved)
+
+        if (!saved) return;
+
+        // Close both the progress pop-up (already hidden in finally) and Save Video dialog on any successful export.
+        CloseSaveModal();
+
+        if (!launchClipClipGo)
         {
-            CloseSaveModal();
             SetPreviewStatus("Video saved.");
+            return;
         }
+
+        // Launch ClipClipGO after both pop-ups close (2.2.0 ignores a positional path arg; opens to History).
+        try
+        {
+            ClipClipGoLauncher.Launch(clipClipGoExePath!);
+            SetPreviewStatus("Video saved and ClipClipGO opened.");
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
+        {
+            SetPreviewStatus($"Video saved, but ClipClipGO could not be launched: {error.Message}");
+        }
+    }
+
+    internal void ShowExportProgressModal(bool forClipClipGo)
+    {
+        ExportProgress.Value = 0;
+        ExportProgressSubtitleText.Visibility = forClipClipGo ? Visibility.Visible : Visibility.Collapsed;
+        ExportEtaText.Text = "Estimating time remaining…";
+        ExportCancelButton.IsEnabled = true;
+        ExportProgressModalOverlay.Visibility = Visibility.Visible;
+        ExportCancelButton.Focus();
+    }
+
+    internal void HideExportProgressModal()
+    {
+        ExportProgressModalOverlay.Visibility = Visibility.Collapsed;
+        ExportCancelButton.IsEnabled = true;
+    }
+
+    internal static string FormatRemainingTime(double progress, TimeSpan elapsed)
+    {
+        if (progress < 0.03 || progress >= 1.0 || elapsed.TotalSeconds < 1.5)
+            return "Estimating time remaining…";
+        double remainingSeconds = elapsed.TotalSeconds * (1.0 - progress) / progress;
+        if (!double.IsFinite(remainingSeconds) || remainingSeconds <= 0)
+            return "Estimating time remaining…";
+        int secs = Math.Max(1, (int)Math.Ceiling(remainingSeconds));
+        if (secs >= 60)
+        {
+            int mins = (int)Math.Ceiling(secs / 60.0);
+            return $"{mins} minute(s) remaining...";
+        }
+        return $"{secs} second(s) remaining...";
+    }
+
+    private void OnExportProgressOverlayClick(object sender, MouseButtonEventArgs e)
+    {
+        // Progress pop-up is modal; outside clicks must not dismiss it.
+        e.Handled = true;
+    }
+
+    private void OnExportProgressCancelClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_exportJob is not { } job) return;
+        ExportCancelButton.IsEnabled = false;
+        ExportEtaText.Text = "Canceling export…";
+        // Keep the progress pop-up visible until cancellation and partial-file cleanup finish in finally.
+        job.Cancel();
     }
 
     private void SetExportOptionsEnabled(bool enabled)
     {
         SaveQualityGrid.IsEnabled = enabled;
-        SaveContainerGrid.IsEnabled = enabled;
         SaveCustomOptionsPanel.IsEnabled = enabled;
         SaveFilenameLink.IsEnabled = enabled;
         SaveFilenameTextBox.IsEnabled = enabled;
-        ExportAlternativeButton.IsEnabled = enabled;
-        SaveConfirmButton.IsEnabled = enabled;
+        OpenClipClipGoButton.IsEnabled = enabled;
+        SaveConfirmButton.IsEnabled = enabled && _displayedExportPlan?.Blocked == null;
     }
 
     protected override void OnClosing(CancelEventArgs e)

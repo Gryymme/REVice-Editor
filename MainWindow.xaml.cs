@@ -43,7 +43,6 @@ public partial class MainWindow : Window
     private int _transitionVersion;
     private int _selectedAudioChannelIndex;
     private int _selectedSaveQualityIndex;
-    private int _selectedSaveContainerIndex;
     private int _clipCount = 1;
     private double _timelineZoom = 1.0;
     private double _trimStartRatio;
@@ -75,12 +74,9 @@ public partial class MainWindow : Window
     public double TimelineZoom => _timelineZoom;
     public int SampleClipCount => _clipCount;
     public string SaveBaseFileName => _saveBaseFileName;
-    public string SaveContainer => _selectedSaveContainerIndex switch
-    {
-        1 => "MOV",
-        2 => "MKV",
-        _ => "MP4"
-    };
+    public string SaveContainer => (_displayedExportPlan?.Settings.Container
+        ?? (_clips.Count > 0 ? ExportPlanner.NormalizeContainer(System.IO.Path.GetExtension(_clips[0].OriginalSource.LocalPath)) : null)
+        ?? "mp4").ToUpperInvariant();
     public string SaveQualityMode => _selectedSaveQualityIndex == 1 ? "Custom" : "Save in Original Quality";
     public string AudioChannelMode => _selectedAudioChannelIndex switch
     {
@@ -280,10 +276,7 @@ public partial class MainWindow : Window
         if (AdjustSpeedModalOverlay.Visibility == Visibility.Visible)
             UpdateAdjustSpeedPresetIndicator(animate: false);
         if (SaveVideoModalOverlay.Visibility == Visibility.Visible)
-        {
             UpdateSaveQualityIndicator(animate: false);
-            UpdateSaveContainerIndicator(animate: false);
-        }
         if (_isDraggingPlayhead)
         {
             UpdateTimestampBubblePositionAndText();
@@ -298,7 +291,7 @@ public partial class MainWindow : Window
         bool redo = e.Key == Key.Y || (e.Key == Key.Z && shift);
         if (ctrl && !alt && (redo || e.Key == Key.Z))
         {
-            if (IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (ExportProgressModalOverlay.IsVisible || IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
                 return;
             if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
                 return;
@@ -313,10 +306,11 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
         {
-            if (IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (ExportProgressModalOverlay.IsVisible || IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
             {
                 // Keep Space from toggling playback behind modal overlays.
-                var topModal = IsAdjustSpeedModalOpen ? AdjustSpeedModalOverlay : SaveFrameModalOverlay.IsVisible ? SaveFrameModalOverlay
+                var topModal = ExportProgressModalOverlay.IsVisible ? ExportProgressModalOverlay
+                    : IsAdjustSpeedModalOpen ? AdjustSpeedModalOverlay : SaveFrameModalOverlay.IsVisible ? SaveFrameModalOverlay
                     : CustomCropModalOverlay.IsVisible ? CustomCropModalOverlay
                     : SaveVideoModalOverlay.IsVisible ? SaveVideoModalOverlay : AddVideoModalOverlay;
                 if (!topModal.IsKeyboardFocusWithin)
@@ -335,6 +329,12 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Escape)
         {
+            // While exporting, Esc MUST NOT dismiss the progress pop-up or cancel anything.
+            if (ExportProgressModalOverlay.Visibility == Visibility.Visible)
+            {
+                e.Handled = true;
+                return;
+            }
             // Dismiss the topmost active pop-up (Save Frame -> Adjust Speed -> Custom Crop -> Save Video -> Add Video -> Main Menu) and consume Esc so main Cancel never runs.
             if (SaveFrameModalOverlay.Visibility == Visibility.Visible)
             {
@@ -1577,6 +1577,8 @@ public partial class MainWindow : Window
 
         RefreshDefaultExportName();
         UpdateSaveFilenameDisplay();
+        _lastSavedExportPath = null;
+        ExportOpenLocationButton.Visibility = Visibility.Collapsed;
         SaveCustomOptionsPanel.Visibility = _selectedSaveQualityIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
         SaveVideoModalOverlay.Opacity = 0.0;
         SaveModalCardScale.ScaleX = 0.94;
@@ -1584,7 +1586,6 @@ public partial class MainWindow : Window
         SaveVideoModalOverlay.Visibility = Visibility.Visible;
         SaveVideoModalOverlay.UpdateLayout();
         UpdateSaveQualityIndicator(animate: false);
-        UpdateSaveContainerIndicator(animate: false);
         InspectExportInputs();
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
@@ -1641,11 +1642,6 @@ public partial class MainWindow : Window
         if (SaveVideoModalOverlay.Visibility == Visibility.Visible) UpdateSaveQualityIndicator(animate: false);
     }
 
-    private void OnSaveContainerGridSizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (SaveVideoModalOverlay.Visibility == Visibility.Visible) UpdateSaveContainerIndicator(animate: false);
-    }
-
     private void OnSaveModalBackdropClick(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
@@ -1672,22 +1668,6 @@ public partial class MainWindow : Window
 
     public void UpdateSaveQualityIndicator(bool animate) =>
         SlideIndicator(SaveQualityGrid, SaveQualityIndicator, SaveQualityIndicatorTransform, _selectedSaveQualityIndex, 2, animate);
-
-    private void OnSaveContainerChecked(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton rb || rb.Tag is not string tagStr || !int.TryParse(tagStr, out int index))
-            return;
-        _selectedSaveContainerIndex = index;
-        UpdateSaveFilenameDisplay();
-        if (_isLoaded && SaveVideoModalOverlay.Visibility == Visibility.Visible)
-        {
-            UpdateSaveContainerIndicator(animate: true);
-            RefreshExportPlan();
-        }
-    }
-
-    public void UpdateSaveContainerIndicator(bool animate) =>
-        SlideIndicator(SaveContainerGrid, SaveContainerIndicator, SaveContainerIndicatorTransform, _selectedSaveContainerIndex, 3, animate);
 
     private void OnSaveFilenameLinkClick(object sender, RoutedEventArgs e)
     {

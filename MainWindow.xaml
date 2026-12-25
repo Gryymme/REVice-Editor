@@ -37,7 +37,7 @@
           - Adjust:             SelectedAdjust, project-wide AdjustValues, AdjustRulerSlider
           - Filters:            SelectedFilter, FilterIntensities (0..100), FilterIntensitySlider
           - Crop:               SelectedCropPreset ("FREE", "ORIGINAL", ..., "CUSTOM")
-          - Save Modal:         SaveVideoModalOverlay, SaveQualityMode, SaveContainer, SaveBaseFileName,
+          - Save Modal:         SaveVideoModalOverlay, SaveQualityMode, SaveContainer (auto), SaveBaseFileName,
                                 SaveConfirmButton, OpenClipClipGoButton
         ===================================================================
     -->
@@ -1375,67 +1375,8 @@
                                  AutomationProperties.Name="Output video filename" />
                     </StackPanel>
 
-                    <!-- File Container row -->
-                    <Grid Margin="0,0,0,16">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="File Container"
-                                   FontSize="13.5"
-                                   Foreground="{DynamicResource Brush.TextPrimary}"
-                                   VerticalAlignment="Center" />
-                        <Border Grid.Column="1"
-                                Background="{DynamicResource Brush.SegmentTrack}"
-                                CornerRadius="16"
-                                Padding="3">
-                            <Grid x:Name="SaveContainerGrid" Width="186" SizeChanged="OnSaveContainerGridSizeChanged">
-                                <Border x:Name="SaveContainerIndicator"
-                                        Background="{DynamicResource Brush.SegmentIndicator}"
-                                        BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
-                                        BorderThickness="1"
-                                        CornerRadius="13"
-                                        Height="28"
-                                        HorizontalAlignment="Left"
-                                        VerticalAlignment="Center"
-                                        IsHitTestVisible="False">
-                                    <Border.RenderTransform>
-                                        <TranslateTransform x:Name="SaveContainerIndicatorTransform" X="0" />
-                                    </Border.RenderTransform>
-                                </Border>
-                                <UniformGrid Rows="1" Columns="3">
-                                    <RadioButton x:Name="ContainerMp4Tab"
-                                                 GroupName="SaveContainer"
-                                                 Style="{StaticResource RadioButton.SegmentOption}"
-                                                 Height="28"
-                                                 IsChecked="True"
-                                                 Checked="OnSaveContainerChecked"
-                                                 Tag="0"
-                                                 Content="MP4"
-                                                 AutomationProperties.Name="MP4 container" />
-                                    <RadioButton x:Name="ContainerMovTab"
-                                                 GroupName="SaveContainer"
-                                                 Style="{StaticResource RadioButton.SegmentOption}"
-                                                 Height="28"
-                                                 Checked="OnSaveContainerChecked"
-                                                 Tag="1"
-                                                 Content="MOV"
-                                                 AutomationProperties.Name="MOV container" />
-                                    <RadioButton x:Name="ContainerMkvTab"
-                                                 GroupName="SaveContainer"
-                                                 Style="{StaticResource RadioButton.SegmentOption}"
-                                                 Height="28"
-                                                 Checked="OnSaveContainerChecked"
-                                                 Tag="2"
-                                                 Content="MKV"
-                                                 AutomationProperties.Name="MKV container" />
-                                </UniformGrid>
-                            </Grid>
-                        </Border>
-                    </Grid>
-
-                    <!-- Convert file type using ClipClipGO row -->
-                    <Grid Margin="0,0,0,26">
+                    <!-- Convert file type using ClipClipGO row (same position in Original Quality and Custom) -->
+                    <Grid Margin="0,0,0,22">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -1451,15 +1392,11 @@
                                 Padding="14,0"
                                 FontSize="12"
                                 Content="Open ClipClipGO"
+                                Click="OnOpenClipClipGoClick"
                                 AutomationProperties.Name="Open ClipClipGO" />
                     </Grid>
 
-                    <TextBlock x:Name="ExportPlanText" TextWrapping="Wrap" FontSize="12"
-                               Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,0,0,8" />
-                    <Button x:Name="ExportAlternativeButton" Style="{StaticResource Button.PillOpen}"
-                            Click="OnExportAlternativeClick" HorizontalAlignment="Left"
-                            Margin="0,0,0,8" Visibility="Collapsed" />
-                    <DockPanel Margin="0,0,0,12">
+                    <DockPanel Margin="0,0,0,26">
                         <TextBlock Text="Estimated file size"
                                    FontSize="12.5"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -1473,14 +1410,23 @@
                                    TextAlignment="Right"
                                    AutomationProperties.Name="Estimated file size" />
                     </DockPanel>
-                    <TextBlock x:Name="ExportStatusText" TextWrapping="Wrap" Foreground="{DynamicResource Brush.TextSecondary}" />
-                    <ProgressBar x:Name="ExportProgress"
-                                 Style="{StaticResource ProgressBar.ExportProgress}"
-                                 Visibility="Collapsed"
-                                 Height="8"
-                                 Minimum="0"
-                                 Maximum="1"
-                                 Margin="0,5,0,10" />
+                    <TextBlock x:Name="ExportStatusText"
+                               TextWrapping="Wrap"
+                               FontSize="12"
+                               Foreground="{DynamicResource Brush.TextSecondary}"
+                               Margin="0,0,0,12"
+                               Visibility="Collapsed" />
+                    <Button x:Name="ExportOpenLocationButton"
+                            Style="{StaticResource Button.PillOpen}"
+                            Height="30"
+                            Padding="14,0"
+                            FontSize="12"
+                            Content="Open File Location"
+                            HorizontalAlignment="Left"
+                            Margin="0,0,0,14"
+                            Visibility="Collapsed"
+                            Click="OnExportOpenLocationClick"
+                            AutomationProperties.Name="Open File Location" />
 
                     <!-- Bottom-right Cancel (red) and Save (yellow) -->
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -1508,6 +1454,70 @@
                         ToolTip="Close"
                         AutomationProperties.Name="Close" />
                 </Grid>
+            </Border>
+        </Grid>
+        <!-- =============================================================== -->
+        <!-- EXPORT PROGRESS POP-UP (shown only while exporting; no X/Esc)   -->
+        <!-- =============================================================== -->
+        <Grid x:Name="ExportProgressModalOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="108"
+              Background="{DynamicResource Brush.ModalScrim}"
+              MouseLeftButtonDown="OnExportProgressOverlayClick">
+            <Border x:Name="ExportProgressModalCard"
+                    Width="400"
+                    CornerRadius="18"
+                    Background="{DynamicResource Brush.FloatingPanel}"
+                    BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                    BorderThickness="1"
+                    Padding="28,24,28,22"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    MouseLeftButtonDown="OnExportProgressOverlayClick">
+                <StackPanel>
+                    <TextBlock Text="Saving Video"
+                               FontSize="20"
+                               FontWeight="Bold"
+                               Foreground="{DynamicResource Brush.TextPrimary}"
+                               HorizontalAlignment="Center" />
+                    <TextBlock x:Name="ExportProgressSubtitleText"
+                               Text="ClipClipGO will open after export"
+                               FontSize="12.5"
+                               FontWeight="Normal"
+                               Foreground="{DynamicResource Brush.TextSecondary}"
+                               HorizontalAlignment="Center"
+                               Margin="0,4,0,0"
+                               Visibility="Collapsed" />
+                    <ProgressBar x:Name="ExportProgress"
+                                 Style="{StaticResource ProgressBar.ExportProgress}"
+                                 Height="8"
+                                 Minimum="0"
+                                 Maximum="1"
+                                 Margin="0,20,0,14"
+                                 AutomationProperties.Name="Export progress" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="ExportEtaText"
+                                   Grid.Column="0"
+                                   Text="Estimating time remaining…"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource Brush.TextSecondary}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,12,0"
+                                   TextWrapping="Wrap"
+                                   AutomationProperties.Name="Estimated time remaining" />
+                        <Button x:Name="ExportCancelButton"
+                                Grid.Column="1"
+                                Style="{StaticResource Button.PillCancel}"
+                                Content="Cancel"
+                                Click="OnExportProgressCancelClick"
+                                AutomationProperties.Name="Cancel export" />
+                    </Grid>
+                </StackPanel>
             </Border>
         </Grid>
         <!-- =============================================================== -->
@@ -1815,6 +1825,26 @@
                                     </Border>
                                 </Grid>
                                 <TextBlock Grid.Column="1" Text="Save Video Frame as Photo" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                            </Grid>
+                        </Button>
+                        <Button x:Name="MenuConvertClipClipGoButton"
+                                Style="{StaticResource Button.MenuRow}"
+                                Click="OnMenuConvertClipClipGoClick"
+                                AutomationProperties.Name="Convert Video Using ClipClipGo">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="22" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <!-- Three right-pointing chevrons matching ClipClipGO logo -->
+                                <Viewbox Grid.Column="0" Width="15" Height="15" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <Canvas Width="18" Height="14">
+                                        <Path Data="M 1.5,2 L 6,7 L 1.5,12" Stroke="{DynamicResource Brush.TextPrimary}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        <Path Data="M 6.5,2 L 11,7 L 6.5,12" Stroke="{DynamicResource Brush.TextPrimary}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        <Path Data="M 11.5,2 L 16,7 L 11.5,12" Stroke="{DynamicResource Brush.TextPrimary}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                    </Canvas>
+                                </Viewbox>
+                                <TextBlock Grid.Column="1" Text="Convert Video Using ClipClipGo" VerticalAlignment="Center" HorizontalAlignment="Left" />
                             </Grid>
                         </Button>
                     </StackPanel>

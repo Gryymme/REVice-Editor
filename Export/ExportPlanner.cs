@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 
 namespace REViceEditor.Export;
 
@@ -20,6 +21,90 @@ internal sealed record ExportPlan(SourceCut[] Cuts, ExportSettings Settings, Vid
 internal static class ExportPlanner
 {
     internal const double TimeTolerance = .00051;
+    internal static readonly string[] SupportedContainers = ["mp4", "mov", "mkv"];
+
+    internal static string? NormalizeContainer(string? extensionOrName)
+    {
+        if (string.IsNullOrWhiteSpace(extensionOrName)) return null;
+        return extensionOrName.Trim().TrimStart('.').ToLowerInvariant() switch
+        {
+            "mp4" or "m4v" => "mp4",
+            "mov" or "qt" => "mov",
+            "mkv" or "mka" or "mks" => "mkv",
+            _ => null
+        };
+    }
+
+    internal static string? SourceContainer(SourceCut cut) => NormalizeContainer(Path.GetExtension(cut.Source.Path));
+
+    /// <summary>
+    /// Chooses the output container automatically:
+    /// - Single clip or all clips sharing one supported container: retain that container whenever it supports the planned output.
+    /// - Mixed containers (or fallback when shared container is blocked): select the container that preserves the most original
+    ///   streams, channel layouts, and compatible metadata with the fewest conversions.
+    /// </summary>
+    internal static string ChooseContainer(SourceCut[] cuts, bool custom, int height, string? rate, int quality,
+        string? codec, bool keepCompatibleVideo, double audioVolume, string audioChannelMode, string encoders)
+    {
+        ExportPlan Build(string container) => Create(cuts, new ExportSettings(
+            container, custom, height, rate, quality, codec, keepCompatibleVideo, audioVolume, audioChannelMode), encoders);
+
+        var sourceContainers = cuts.Select(SourceContainer).ToArray();
+        var distinct = sourceContainers.Where(c => c != null).Cast<string>().Distinct().ToArray();
+
+        // Single clip or shared container: prefer it whenever it supports the planned output.
+        if (distinct.Length == 1 && sourceContainers.All(c => c == distinct[0]))
+        {
+            var shared = distinct[0];
+            if (Build(shared).Blocked == null) return shared;
+        }
+
+        // Mixed containers (or fallback): score candidates by preservation & fewest conversions.
+        var durationByContainer = cuts
+            .Select((cut, i) => (Container: sourceContainers[i], cut.Length))
+            .Where(x => x.Container != null)
+            .GroupBy(x => x.Container!)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Length));
+
+        var candidates = SupportedContainers.Select(container =>
+        {
+            var plan = Build(container);
+            int copied = plan.Streams.Count(s => s.Copy);
+            int conversions = plan.Streams.Count(s => !s.Copy);
+            int preservedLayouts = plan.Streams.Count(s => s.Kind == "audio" &&
+                (s.Copy || cuts.All(cut => AudioLayout(cut.Source.Tracks[s.Track]) == s.Layout)));
+            bool losslessAudioConversion = plan.Streams.Where(s => !s.Copy && s.Kind == "audio").All(s => s.Codec == "flac");
+            bool rotationPreserved = !plan.Streams.Any(s => s.Reason.Contains("rotation", StringComparison.OrdinalIgnoreCase));
+            int chaptersKept = plan.Chapters.Length;
+            bool inInputs = durationByContainer.ContainsKey(container);
+            double inputDuration = durationByContainer.GetValueOrDefault(container);
+            int tiePriority = container switch { "mkv" => 3, "mp4" => 2, _ => 1 };
+            return (Container: container,
+                Unblocked: plan.Blocked == null ? 1 : 0,
+                Copied: copied,
+                PreservedLayouts: preservedLayouts,
+                ChaptersKept: chaptersKept,
+                RotationPreserved: rotationPreserved ? 1 : 0,
+                FewestConversions: -conversions,
+                LosslessAudio: losslessAudioConversion ? 1 : 0,
+                InInputs: inInputs ? 1 : 0,
+                InputDuration: inputDuration,
+                TiePriority: tiePriority);
+        });
+
+        return candidates
+            .OrderByDescending(c => c.Unblocked)
+            .ThenByDescending(c => c.Copied)
+            .ThenByDescending(c => c.PreservedLayouts)
+            .ThenByDescending(c => c.ChaptersKept)
+            .ThenByDescending(c => c.RotationPreserved)
+            .ThenByDescending(c => c.FewestConversions)
+            .ThenByDescending(c => c.LosslessAudio)
+            .ThenByDescending(c => c.InInputs)
+            .ThenByDescending(c => c.InputDuration)
+            .ThenByDescending(c => c.TiePriority)
+            .First().Container;
+    }
 
     internal static ExportPlan Create(SourceCut[] cuts, ExportSettings settings, string encoders)
     {
@@ -205,12 +290,15 @@ internal static class ExportPlanner
         ["3.0"] = ["FL", "FR", "FC"], ["quad"] = ["FL", "FR", "BL", "BR"],
         ["5.0"] = ["FL", "FR", "FC", "BL", "BR"], ["5.0(side)"] = ["FL", "FR", "FC", "SL", "SR"],
         ["5.1"] = ["FL", "FR", "FC", "LFE", "BL", "BR"], ["5.1(side)"] = ["FL", "FR", "FC", "LFE", "SL", "SR"],
-        ["7.1"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"]
+        ["7.1"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "SL", "SR"],
+        ["7.1(wide)"] = ["FL", "FR", "FC", "LFE", "BL", "BR", "FLC", "FRC"],
+        ["7.1(wide-side)"] = ["FL", "FR", "FC", "LFE", "FLC", "FRC", "SL", "SR"],
+        ["octagonal"] = ["FL", "FR", "FC", "BL", "BR", "BC", "SL", "SR"]
     };
 
     private static string AudioLayout(TrackInfo track) => track.Layout.Length > 0 ? track.Layout : track.Channels switch
     {
-        1 => "mono", 2 => "stereo", _ => ""
+        1 => "mono", 2 => "stereo", 6 => "5.1", 8 => "7.1", _ => ""
     };
 
     internal static string? ChannelFilter(TrackInfo input, StreamPlan stream)

@@ -137,6 +137,97 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
+### Latest update (Close both pop-ups on successful export; keep Save Video open on cancel/failure)
+
+Files changed: `MainWindow.Export.cs` and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **`MainWindow.Export.cs` (`ExportVideoAsync`):**
+  - On **any successful export** (both `Save` and `Open ClipClipGO`): `HideExportProgressModal()` runs in `finally`, then `CloseSaveModal()` closes the underlying Save Video dialog.
+  - For **`Open ClipClipGO`**: `ClipClipGoLauncher.Launch(...)` is called **after** both pop-ups close, and `SetPreviewStatus("Video saved and ClipClipGO opened.")` (or launch-error message keeping the saved file intact) is displayed on the main editor.
+  - For **regular `Save`**: displays `SetPreviewStatus("Video saved.")` without launching ClipClipGO.
+  - On **cancel or failure** (`!saved`): only `ExportProgressModalOverlay` is closed in `finally`; `SaveVideoModalOverlay` stays open with the current settings and status/error text in `ExportStatusText` so the user can retry.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Not interactively verified:** end-to-end foreground clicking through the native OS `SaveFileDialog` for all four paths (`Save` success, `Open ClipClipGO` success, cancel, and failure). Control flow verified directly in `MainWindow.Export.cs` (`HideExportProgressModal()` in `finally`, `CloseSaveModal()` after `if (!saved) return;`, `ClipClipGoLauncher.Launch` invoked after `CloseSaveModal()`).
+
+### Latest update (Save Video spacing, dedicated Export Progress pop-up, three-dot menu ClipClipGO action)
+
+Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Export.cs`, `MainWindow.MenuAndFrame.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Save Video spacing (`MainWindow.xaml`):**
+  - Increased the vertical margin below the `Estimated file size` row (`DockPanel`) from `12` to `26` DIPs (shared by both `Save in Original Quality` and `Custom`).
+- **Dedicated Export Progress pop-up (`MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Export.cs`):**
+  - Moved `ExportProgress` into a separate modal overlay `ExportProgressModalOverlay` (`Panel.ZIndex="108"`) layered above `SaveVideoModalOverlay`. It has **no `X` button**.
+  - Centered bold heading **`Saving Video`**. When started via `Open ClipClipGO`, displays the smaller regular-weight subtitle **`ClipClipGO will open after export`** directly below it; omitted for regular `Save`.
+  - Below the rounded yellow progress bar, displays live ETA on the left (`ExportEtaText`) and `Cancel` (`ExportCancelButton`) on the right. `FormatRemainingTime` shows `"Estimating time remaining…"` until `progress >= 0.03` and `elapsed >= 1.5s`, then formats as `"{N} minute(s) remaining..."` or `"{N} second(s) remaining..."`.
+  - Shown **only** after validation, ClipClipGO discovery (if applicable), and destination picker confirmation succeed — never when the picker is canceled or ClipClipGO is missing.
+  - Strictly modal while visible: outside clicks (`OnExportProgressOverlayClick`) and `Esc` (`OnPreviewKeyDown`) are consumed and do not dismiss it. `Space`, `Ctrl+Z`, and `Ctrl+Y` are also blocked.
+  - Clicking `Cancel` disables the button, displays `"Canceling export…"`, cancels `_exportJob`, and keeps the pop-up visible until `VideoExporter.SaveAsync` completes cancellation and partial-file cleanup. ClipClipGO is never launched after cancellation.
+  - Automatically dismisses in `finally` on completion: launches ClipClipGO afterward only if started via `Open ClipClipGO`; on failure, closes the progress pop-up and shows the error via `ExportStatusText` in the Save Video dialog.
+- **Three-dot menu item (`MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):**
+  - Added **`Convert Video Using ClipClipGo`** (`MenuConvertClipClipGoButton`) directly below `Save Video Frame as Photo`, with a crisp three right-pointing chevron vector icon matching the ClipClipGO logo.
+  - Reuses `ClipClipGoLauncher.FindExecutable()`: launches ClipClipGO directly when installed (no export, no video path passed yet), or opens `https://github.com/Gryymme/Clip-Clip-Go/releases` in the default browser when missing.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Off-screen WPF harness (`RenderCheck`, Dark & Light themes, screenshots inspected):**
+  - Save Video vertical spacing between `Estimated file size` and `Cancel`/`Save` measured `54.0 px` in both `Save in Original Quality` and `Custom`.
+  - Missing ClipClipGO opened `https://github.com/Gryymme/Clip-Clip-Go/releases` and left `ExportProgressModalOverlay` collapsed.
+  - Both progress pop-up variants verified visually (regular `Save` hides subtitle; `Open ClipClipGO` shows `"ClipClipGO will open after export"`).
+  - `FormatRemainingTime` verified for `"Estimating time remaining…"`, `"30 second(s) remaining..."`, and `"5 minute(s) remaining..."`.
+  - No Close/`X` button inside the progress pop-up; outside clicks and `Esc` consumed without dismissing either pop-up; `HideExportProgressModal` collapses the overlay and re-enables `Cancel`.
+  - Real mid-export cancellation of `VideoExporter.SaveAsync` threw `OperationCanceledException` and left no destination file and no `.revice-*` staging directory.
+  - Three-dot menu `"Convert Video Using ClipClipGo"` verified directly below `Save Video Frame as Photo` with three-chevron icon in both themes; tested both missing (opens exact Releases URL, no export) and installed (direct launch, no export).
+- **Not interactively verified:** foreground OS `SaveFileDialog` flow during a live user export.
+
+### Latest update (Automatic output container, simplified Save Video dialog, 8-channel audio mapping, Open ClipClipGO wiring)
+
+Files changed: `Export/ExportPlanner.cs`, `Export/ClipClipGoLauncher.cs` (new), `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Export.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added. ClipClipGO and its installer were left unchanged.
+
+Launch command (from the project root):
+
+```powershell
+.\bin\Release\net8.0-windows\REViceEditor.exe
+```
+
+Implemented:
+- **Automatic output container (`Export/ExportPlanner.cs`):**
+  - Added `NormalizeContainer`, `SourceContainer`, and `ChooseContainer(...)` covering `mp4`, `mov`, and `mkv`.
+  - **Single clip or shared container:** retains that original container whenever its export plan is unblocked (e.g., compatible MKV exports as `.mkv`, MP4 as `.mp4`, MOV as `.mov`). If blocked (e.g., Custom VP9 on an MP4 source), falls through to candidate scoring (falling back to `mkv`).
+  - **Mixed containers:** evaluates `mp4`, `mov`, and `mkv` and ranks by: (1) unblocked, (2) most copied original streams, (3) most preserved original audio channel layouts, (4) retained chapters, (5) preserved rotation metadata, (6) fewest conversions, (7) lossless audio conversion (FLAC in MKV vs AAC), (8) container present among input clips ordered by longest total retained duration, then `mkv` > `mp4` > `mov`.
+- **8-channel + stereo `Same as source` audio mapping (`Export/ExportPlanner.cs`):**
+  - `AudioLayout` now defaults empty layouts by channel count (`6 => "5.1"`, `8 => "7.1"`), and `Speakers` includes `7.1(wide)`, `7.1(wide-side)`, and `octagonal`.
+  - Joining an 8-channel clip with a stereo clip under `Same as source` produces an 8-channel (`7.1`) output using `pan=7.1|FL=FL|FR=FR`, mapping stereo to front left/right and leaving channels 3–8 silent. Explicit `Stereo` (2ch) and `Mono` (1ch) overrides remain honored, and export always reads the original source audio.
+- **Simplified Save Video pop-up (`MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Export.cs`):**
+  - Removed the manual `MP4`/`MOV`/`MKV` container buttons (`SaveContainerGrid`, `ContainerMp4Tab`, `ContainerMovTab`, `ContainerMkvTab`), the `"Use <file type> to copy streams"` button (`ExportAlternativeButton`), and the technical stream report (`ExportPlanText`).
+  - Kept the heading, close `X`, mode tabs (`Save in Original Quality` / `Custom`), editable `"Save video as:"` filename (showing the automatically chosen extension), `Estimated file size` (from the active `ExportPlan`), `Open ClipClipGO` in the same position in both modes (and out of the three-dot menu), and `Cancel` / `Save`.
+  - Added a hidden-by-default `Open File Location` button (`ExportOpenLocationButton`) that appears after `Open ClipClipGO` exports a file for manual import or if launching ClipClipGO fails.
+  - Internal `ActiveExportPlan` validation remains active; errors/blocking issues surface in `ExportStatusText`.
+- **`Open ClipClipGO` launcher (`Export/ClipClipGoLauncher.cs`, `MainWindow.Export.cs`):**
+  - `FindExecutable()` checks `HKCU`/`HKLM` `App Paths` and resolves matching Start menu shortcuts (`Programs` and `CommonPrograms`, normalized name `"clipclipgo"`, including `Clip-Clip-Go.lnk`) via `WScript.Shell` COM, verifying `File.Exists` and `.exe`. No hardcoded install paths, no full-drive search, and no caching of missing results so users can install and retry without restarting REVice.
+  - **Missing installation:** opens exact URL `https://github.com/Gryymme/Clip-Clip-Go/releases` in the default browser, keeps Save Video and the current edit open, shows no destination picker, and starts no export.
+  - **Installed:** exports using the active mode's settings (`Original Quality` or `Custom`) via `ExportVideoAsync(launchClipClipGo: true)` and launches ClipClipGO only after export succeeds. Canceled/failed exports leave ClipClipGO closed. Launch failures keep the saved file and show `Open File Location`. Regular `Save` exports without launching ClipClipGO and closes the dialog.
+
+ClipClipGO 2.2.0 automatic import findings:
+- On this machine, `Clip-Clip-Go.lnk` resolves to `C:\Users\ELIJAJAJAH\AppData\Local\Clip-Clip-Go\clip-clip-go.exe` (ClipClipGO 2.2.0, Tauri 2.x). No `App Paths` entry or `clipclipgo://` URI protocol is registered.
+- Passing a video path as a positional CLI argument (`clip-clip-go.exe "<video>"`) launches ClipClipGO directly to the **History** screen (`"No saved jobs yet"`) and ignores the file path (verified via UI Automation and window screenshot).
+- Therefore, REVice launches ClipClipGO cleanly after export and reveals **Open File Location** for manual import.
+- **What ClipClipGO would need for automatic import:** accept a media file path (or `--convert <path>` / `clipclipgo://convert?path=...` protocol) at startup — and via its single-instance handler if already running — then navigate directly to the **Converter** view and queue/load the validated path in the input list.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Verified (automated/off-screen `RenderCheck` + real FFmpeg/FFprobe exports):**
+  1. Single `test-720p.mp4`, `.mov`, `.mkv` retained `mp4`, `mov`, `mkv` respectively, exported cleanly with `Converts == false`. `test-720p.mp4` + Custom `VP9` fell back to `mkv`.
+  2. Two MP4 clips retained `mp4`. Mixed `Amaze.mkv` (2s trim, TrueHD 7.1 + chapters) + `test-720p.mp4` chose `mkv`; mixed `clip_stereo.mp4` + `clip_stereo.mov` chose `mp4` and exported validly.
+  3. 8-channel + stereo joins (`Amaze.mkv` + stereo MP4 → `mkv` FLAC `7.1`, 8ch FLAC MKV + stereo MP4 → `mkv` FLAC `7.1`, 8ch AAC MP4 + stereo MP4 → `mp4` AAC `7.1`): all produced **8 output channels** (`7.1`, 48 kHz); FFmpeg `astats` peak measurements on the stereo section confirmed **`ch1=-28.2 dB`, `ch2=-28.2 dB`**, and **`ch3–ch8=-∞ dB` (silent)**. Explicit `Stereo` produced `2ch`; explicit `Mono` produced `1ch`.
+  4. Save Video dialog (Dark & Light, both modes, screenshots inspected): `SaveContainerGrid`, `ContainerMp4Tab`, `ContainerMovTab`, `ContainerMkvTab`, `ExportAlternativeButton`, and `ExportPlanText` confirmed removed; `OpenClipClipGoButton` absent from three-dot menu and shown in the same row in both modes. With `test-720p.mkv` loaded, `SaveFilenameLink` showed `test-720p_Edited.mkv` and `ExportSizeText` matched `ActiveExportPlan.Size` (`About 10.93 MiB`).
+  5. Missing-ClipClipGO path verified in both `Original Quality` and `Custom` (using `ExecutableResolverOverride` + `BrowserOpenerOverride`): requested exact URL `https://github.com/Gryymme/Clip-Clip-Go/releases`, kept Save Video open, did not launch ClipClipGO or start export.
+  6. Real shortcut discovery (`RenderCheck.exe --find-only` outside sandbox) resolved `Clip-Clip-Go.lnk` to `C:\Users\ELIJAJAJAH\AppData\Local\Clip-Clip-Go\clip-clip-go.exe`.
+- **Not interactively verified in this pass:** end-to-end foreground clicking through the native OS `SaveFileDialog` for regular `Save` and `Open ClipClipGO`, launching the default browser on a real click, and simulated launch-failure UI click. (The underlying export pipeline, missing-app guard, URL constant, and discovery were exercised directly.)
+
 ### Latest UI update (Three-dot glyph offset, closer ruler default dot, aligned History header & animated pill Clear All)
 
 Files changed: `MainWindow.xaml`, `Controls/RulerSlider.xaml.cs`, `MainWindow.MenuAndFrame.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.

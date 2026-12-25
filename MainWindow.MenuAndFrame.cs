@@ -1076,6 +1076,36 @@ public partial class MainWindow
         OpenSaveFrameModal();
     }
 
+    private void OnMenuConvertClipClipGoClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        CloseMainMenu(animate: false);
+
+        string? exePath = ClipClipGoLauncher.FindExecutable();
+        if (exePath == null)
+        {
+            try
+            {
+                ClipClipGoLauncher.OpenReleasesPage();
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                SetPreviewStatus($"ClipClipGO is not installed. Visit {ClipClipGoLauncher.ReleasesUrl}");
+            }
+            return;
+        }
+
+        try
+        {
+            // Direct launch only (no project export or file path passed yet).
+            ClipClipGoLauncher.Launch(exePath);
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            SetPreviewStatus($"Could not launch ClipClipGO: {error.Message}");
+        }
+    }
+
     // -------------------------------------------------------------------
     // Save Video Frame Modal Dialog
     // -------------------------------------------------------------------

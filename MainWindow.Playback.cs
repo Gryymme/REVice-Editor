@@ -43,7 +43,15 @@ public partial class MainWindow
 
     public bool IsInitialVideoLoading => (bool)GetValue(IsInitialVideoLoadingProperty);
 
-    private void OnOpenVideoClick(object sender, RoutedEventArgs e) => ChooseVideo(false);
+    private void OnOpenVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (_clips.Count > 0)
+        {
+            OpenOpenConfirmPopup();
+            return;
+        }
+        ChooseVideo(false);
+    }
     private void OnAddVideoClick(object sender, RoutedEventArgs e) => OpenAddVideoModal();
 
     private void ChooseVideo(bool append)

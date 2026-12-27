@@ -150,6 +150,10 @@ public partial class MainWindow : Window
         AlignTimelineLoadingDots();
         if (MainMenuPopupOverlay.Visibility == Visibility.Visible)
             PositionMainMenu();
+        if (CancelConfirmOverlay.Visibility == Visibility.Visible)
+            PositionCancelConfirmPopup();
+        if (OpenConfirmOverlay.Visibility == Visibility.Visible)
+            PositionOpenConfirmPopup();
         if (SaveFrameModalOverlay.Visibility == Visibility.Visible)
             UpdateSaveFrameFormatIndicator(animate: false);
         if (AdjustSpeedModalOverlay.Visibility == Visibility.Visible)
@@ -271,6 +275,10 @@ public partial class MainWindow : Window
         AlignTimelineLoadingDots();
         if (MainMenuPopupOverlay.Visibility == Visibility.Visible)
             PositionMainMenu();
+        if (CancelConfirmOverlay.Visibility == Visibility.Visible)
+            PositionCancelConfirmPopup();
+        if (OpenConfirmOverlay.Visibility == Visibility.Visible)
+            PositionOpenConfirmPopup();
         if (SaveFrameModalOverlay.Visibility == Visibility.Visible)
             UpdateSaveFrameFormatIndicator(animate: false);
         if (AdjustSpeedModalOverlay.Visibility == Visibility.Visible)
@@ -366,6 +374,18 @@ public partial class MainWindow : Window
             if (AddVideoModalOverlay.Visibility == Visibility.Visible)
             {
                 CloseAddVideoModal();
+                e.Handled = true;
+                return;
+            }
+            if (CancelConfirmOverlay.Visibility == Visibility.Visible)
+            {
+                CloseCancelConfirmPopup();
+                e.Handled = true;
+                return;
+            }
+            if (OpenConfirmOverlay.Visibility == Visibility.Visible)
+            {
+                CloseOpenConfirmPopup();
                 e.Handled = true;
                 return;
             }

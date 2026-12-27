@@ -1986,6 +1986,128 @@
         </Grid>
 
         <!-- =============================================================== -->
+        <!-- CANCEL & OPEN VIDEO CONFIRMATION POP-UPS                        -->
+        <!-- =============================================================== -->
+        <Grid x:Name="CancelConfirmOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="98"
+              Background="Transparent"
+              MouseLeftButtonDown="OnCancelConfirmBackdropClick">
+            <Canvas>
+                <Border x:Name="CancelConfirmCard"
+                        Width="174"
+                        CornerRadius="12"
+                        Background="{DynamicResource Brush.FloatingPanel}"
+                        BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                        BorderThickness="1"
+                        Padding="10,12,10,12"
+                        RenderTransformOrigin="0.5,0"
+                        MouseLeftButtonDown="OnSaveModalCardClick">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="CancelConfirmCardScale" ScaleX="1" ScaleY="1" />
+                    </Border.RenderTransform>
+                    <StackPanel>
+                        <TextBlock FontSize="12.5"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   TextWrapping="Wrap"
+                                   Margin="5,0,5,12"><Run Text="Are you sure you" /><LineBreak /><Run Text="want to discard your" /><LineBreak /><Run Text="changes?" /></TextBlock>
+                        <Button x:Name="DiscardChangesButton"
+                                Content="Discard Changes"
+                                HorizontalAlignment="Stretch"
+                                Height="32"
+                                FontSize="11.5"
+                                FontWeight="SemiBold"
+                                Foreground="{DynamicResource Brush.CancelBg}"
+                                Background="{DynamicResource Brush.OpenPillBg}"
+                                BorderBrush="{DynamicResource Brush.OpenPillBorder}"
+                                BorderThickness="1"
+                                Cursor="Hand"
+                                Click="OnDiscardChangesClick"
+                                AutomationProperties.Name="Discard Changes">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="Bg"
+                                            Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="16">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bg" Property="Background" Value="{DynamicResource Brush.OpenPillHover}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Canvas>
+        </Grid>
+
+        <Grid x:Name="OpenConfirmOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="98"
+              Background="Transparent"
+              MouseLeftButtonDown="OnOpenConfirmBackdropClick">
+            <Canvas>
+                <Border x:Name="OpenConfirmCard"
+                        Width="174"
+                        CornerRadius="12"
+                        Background="{DynamicResource Brush.FloatingPanel}"
+                        BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                        BorderThickness="1"
+                        Padding="10,12,10,12"
+                        RenderTransformOrigin="0.5,0"
+                        MouseLeftButtonDown="OnSaveModalCardClick">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="OpenConfirmCardScale" ScaleX="1" ScaleY="1" />
+                    </Border.RenderTransform>
+                    <StackPanel>
+                        <TextBlock Text="Opening another video replaces all timeline clips, do you want to proceed?"
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   TextWrapping="Wrap"
+                                   Margin="5,0,5,12" />
+                        <Button x:Name="ChooseAnotherVideoButton"
+                                Content="Choose Another Video"
+                                HorizontalAlignment="Stretch"
+                                Height="32"
+                                FontSize="11.5"
+                                FontWeight="SemiBold"
+                                Foreground="{DynamicResource Brush.CancelBg}"
+                                Background="{DynamicResource Brush.OpenPillBg}"
+                                BorderBrush="{DynamicResource Brush.OpenPillBorder}"
+                                BorderThickness="1"
+                                Cursor="Hand"
+                                Click="OnChooseAnotherVideoClick"
+                                AutomationProperties.Name="Choose Another Video">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="Bg"
+                                            Background="{TemplateBinding Background}"
+                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                            CornerRadius="16">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bg" Property="Background" Value="{DynamicResource Brush.OpenPillHover}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Canvas>
+        </Grid>
+
+        <!-- =============================================================== -->
         <!-- ADJUST VIDEO SPEED MODAL DIALOG                                 -->
         <!-- =============================================================== -->
         <Grid x:Name="AdjustSpeedModalOverlay"

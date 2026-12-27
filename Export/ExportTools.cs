@@ -153,6 +153,13 @@ internal static class ExportTools
     internal static Task<byte[]> RenderCapturedPhotoAsync(byte[] frame, string graph, CancellationToken token) =>
         RenderPipedBitmapAsync(frame, ["-f", "image2pipe", "-c:v", "bmp"], ["-vf", graph], token);
 
+    internal static Task<byte[]> RenderCapturedAdjustedFrameAsync(byte[] frame, string filter, CancellationToken token)
+    {
+        const string rgbToWorking = "scale=out_color_matrix=bt709:out_range=limited,format=yuv444p,setparams=colorspace=bt709:range=limited";
+        string graph = rgbToWorking + (filter.Length == 0 ? "" : filter[AdjustmentFilters.WorkingFormat.Length..]);
+        return RenderPipedBitmapAsync(frame, ["-f", "image2pipe", "-c:v", "bmp"], ["-vf", graph], token);
+    }
+
     private static string[] FilterTileGraph(string sourceGraph)
     {
         int count = FilterLooks.Names.Count;

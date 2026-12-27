@@ -14,7 +14,7 @@ public partial class MainWindow
     public Dictionary<string, double> AdjustValues { get; private set; } = AdjustmentFilters.NewValues();
 
     private sealed record AdjustedFrame(TimelineClip Clip, double Seconds, string Filter, bool Playing, double? DragValue, int DragRevision);
-    private sealed record PausedAdjustmentFrame(TimelineClip Clip, double Seconds, byte[] Bytes);
+    private sealed record PausedAdjustmentFrame(TimelineClip Clip, double Seconds, byte[] Bytes, bool IsCaptured);
     private static readonly TimeSpan AdjustSampleInterval = TimeSpan.FromMilliseconds(125);
     private const double PlaybackFrameBudget = .55;
     private const double DragSampleBudget = 18;
@@ -56,6 +56,47 @@ public partial class MainWindow
         _lastAdjustSample = 0;
         PlayPauseButton.IsEnabled = false;
         if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
+
+        // Capture the exact frame currently displayed by MediaElement before applying adjustments,
+        // preventing FFmpeg -ss from jumping forward by a frame relative to the Windows decoder.
+        if (!filterIntensity && _playbackItem is { } clip && _activeClip != null)
+        {
+            double seconds = AdjustedSourceTime(clip);
+            if (_pausedAdjustSourceFrame == null || _pausedAdjustSourceFrame.Clip != clip ||
+                Math.Abs(_pausedAdjustSourceFrame.Seconds - seconds) > .001)
+            {
+                _pausedAdjustSourceFrame = CapturePausedAdjustFrame(clip, seconds);
+            }
+        }
+    }
+
+    private PausedAdjustmentFrame? CapturePausedAdjustFrame(TimelineClip clip, double seconds)
+    {
+        if (_activeClip?.View is not { } view || view.Opacity < 0.99) return null;
+        double w = view.ActualWidth;
+        double h = view.ActualHeight;
+        if (w < 2 || h < 2) return null;
+
+        double maxDim = 960.0;
+        double scale = w > maxDim ? maxDim / w : 1.0;
+        int pw = Math.Max(2, (int)Math.Round(w * scale));
+        int ph = Math.Max(2, (int)Math.Round(h * scale));
+        pw -= pw % 2;
+        ph -= ph % 2;
+
+        var brush = new System.Windows.Media.VisualBrush(view) { Stretch = System.Windows.Media.Stretch.Uniform };
+        var visual = new System.Windows.Media.DrawingVisual();
+        using (var dc = visual.RenderOpen())
+            dc.DrawRectangle(brush, null, new Rect(0, 0, pw, ph));
+        var rtb = new RenderTargetBitmap(pw, ph, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+
+        using var ms = new MemoryStream();
+        var encoder = new BmpBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(rtb));
+        encoder.Save(ms);
+        return new PausedAdjustmentFrame(clip, seconds, ms.ToArray(), IsCaptured: true);
     }
 
     private void OnVideoRulerDragPreviewChanged(double? value)
@@ -123,8 +164,10 @@ public partial class MainWindow
         string? liveName = !_filterIntensityDrag && _liveVideoRulerValue.HasValue ? SelectedAdjust : null;
         string filter = AdjustmentFilters.Build(AdjustValues, liveName, _liveVideoRulerValue.GetValueOrDefault());
         double seconds = AdjustedSourceTime(clip);
-        if (_pausedAdjustSourceFrame is { } cached && (_isPlaying || cached.Clip != clip || cached.Seconds != seconds))
+        if (_pausedAdjustSourceFrame is { } cached && (_isPlaying || cached.Clip != clip || Math.Abs(cached.Seconds - seconds) > .001))
             _pausedAdjustSourceFrame = null;
+        if (!_isPlaying && _pausedAdjustSourceFrame == null && filter.Length > 0)
+            _pausedAdjustSourceFrame = CapturePausedAdjustFrame(clip, seconds);
         if (_adjustRequest is { } running &&
             (running.Clip != clip || running.Playing != _isPlaying || !_isPlaying && running.Seconds != seconds))
             CancelAdjustedFrame();
@@ -193,12 +236,16 @@ public partial class MainWindow
                 else
                 {
                     sourceFrame ??= new(request.Clip, request.Seconds,
-                        await ExportTools.DecodeAdjustmentSourceFrameAsync(path, request.Seconds, token).ConfigureAwait(false));
-                    bytes = await ExportTools.RenderCachedAdjustedFrameAsync(sourceFrame.Bytes, request.Filter, token).ConfigureAwait(false);
-                    if (bytes.Length == 0 && request.Seconds > 0)
+                        await ExportTools.DecodeAdjustmentSourceFrameAsync(path, request.Seconds, token).ConfigureAwait(false),
+                        IsCaptured: false);
+                    bytes = sourceFrame.IsCaptured
+                        ? await ExportTools.RenderCapturedAdjustedFrameAsync(sourceFrame.Bytes, request.Filter, token).ConfigureAwait(false)
+                        : await ExportTools.RenderCachedAdjustedFrameAsync(sourceFrame.Bytes, request.Filter, token).ConfigureAwait(false);
+                    if (bytes.Length == 0 && request.Seconds > 0 && !sourceFrame.IsCaptured)
                     {
                         sourceFrame = new(request.Clip, request.Seconds,
-                            await ExportTools.DecodeAdjustmentSourceFrameAsync(path, Math.Max(0, request.Seconds - .125), token).ConfigureAwait(false));
+                            await ExportTools.DecodeAdjustmentSourceFrameAsync(path, Math.Max(0, request.Seconds - .125), token).ConfigureAwait(false),
+                            IsCaptured: false);
                         bytes = await ExportTools.RenderCachedAdjustedFrameAsync(sourceFrame.Bytes, request.Filter, token).ConfigureAwait(false);
                     }
                 }

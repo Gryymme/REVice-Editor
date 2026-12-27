@@ -33,10 +33,12 @@ public partial class MainWindow
     private bool _historyPillVisible;
     private EditorSnapshot? _trimDragPendingSnapshot;
     private EditorSnapshot? _volumeDragPendingSnapshot;
+    private EditorSnapshot? _cleanSnapshot;
 
     public bool CanUndo => _undoStack.Count > 0;
     public bool CanRedo => _redoStack.Count > 0;
     public bool IsHistoryPillShown => _historyPillVisible;
+    public bool HasUnsavedEdits => _clips.Count > 0 && _cleanSnapshot != null && !SnapshotsEqual(CaptureSnapshot(), _cleanSnapshot);
 
     private EditorSnapshot CaptureSnapshot()
     {
@@ -113,6 +115,7 @@ public partial class MainWindow
         _redoStack.Clear();
         _trimDragPendingSnapshot = null;
         _volumeDragPendingSnapshot = null;
+        _cleanSnapshot = _clips.Count > 0 ? CaptureSnapshot() : null;
         DisposeUnreferencedClips();
         UpdateHistoryButtons();
     }
@@ -332,7 +335,146 @@ public partial class MainWindow
         SyncFilterControls();
     }
 
-    private void OnCancelProjectClick(object sender, RoutedEventArgs e) => ClearTimeline();
+    private void OnCancelProjectClick(object sender, RoutedEventArgs e)
+    {
+        if (HasUnsavedEdits)
+        {
+            OpenCancelConfirmPopup();
+            return;
+        }
+        ClearTimeline();
+    }
+
+    private bool _isClosingCancelConfirm;
+    private bool _isClosingOpenConfirm;
+
+    public void OpenCancelConfirmPopup()
+    {
+        CloseOpenConfirmPopup(animate: false);
+        _isClosingCancelConfirm = false;
+        PositionCancelConfirmPopup();
+        AnimateConfirmPopupOpen(CancelConfirmOverlay, CancelConfirmCard, CancelConfirmCardScale);
+        DiscardChangesButton.Focus();
+    }
+
+    public void CloseCancelConfirmPopup(bool animate = true)
+    {
+        if (_isClosingCancelConfirm || CancelConfirmOverlay.Visibility != Visibility.Visible) return;
+        AnimateConfirmPopupClose(CancelConfirmOverlay, CancelConfirmCard, CancelConfirmCardScale, animate,
+            () => _isClosingCancelConfirm = true, () => _isClosingCancelConfirm = false);
+    }
+
+    private void PositionCancelConfirmPopup()
+    {
+        if (CancelButton == null || RootLayout == null || CancelConfirmCard == null) return;
+        Point pt = CancelButton.TranslatePoint(new Point(CancelButton.ActualWidth, CancelButton.ActualHeight + 6), RootLayout);
+        double cardWidth = CancelConfirmCard.Width > 0 ? CancelConfirmCard.Width : 174;
+        double left = Math.Max(12, Math.Min(pt.X - cardWidth, RootLayout.ActualWidth - cardWidth - 12));
+        Canvas.SetLeft(CancelConfirmCard, left);
+        Canvas.SetTop(CancelConfirmCard, pt.Y);
+    }
+
+    private void OnCancelConfirmBackdropClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        CloseCancelConfirmPopup(animate: true);
+    }
+
+    private void OnDiscardChangesClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        CloseCancelConfirmPopup(animate: false);
+        ClearTimeline();
+    }
+
+    public void OpenOpenConfirmPopup()
+    {
+        CloseCancelConfirmPopup(animate: false);
+        _isClosingOpenConfirm = false;
+        PositionOpenConfirmPopup();
+        AnimateConfirmPopupOpen(OpenConfirmOverlay, OpenConfirmCard, OpenConfirmCardScale);
+        ChooseAnotherVideoButton.Focus();
+    }
+
+    public void CloseOpenConfirmPopup(bool animate = true)
+    {
+        if (_isClosingOpenConfirm || OpenConfirmOverlay.Visibility != Visibility.Visible) return;
+        AnimateConfirmPopupClose(OpenConfirmOverlay, OpenConfirmCard, OpenConfirmCardScale, animate,
+            () => _isClosingOpenConfirm = true, () => _isClosingOpenConfirm = false);
+    }
+
+    private void PositionOpenConfirmPopup()
+    {
+        if (OpenVideoButton == null || RootLayout == null || OpenConfirmCard == null) return;
+        Point pt = OpenVideoButton.TranslatePoint(new Point(0, OpenVideoButton.ActualHeight + 6), RootLayout);
+        double cardWidth = OpenConfirmCard.Width > 0 ? OpenConfirmCard.Width : 174;
+        double left = Math.Max(12, Math.Min(pt.X, RootLayout.ActualWidth - cardWidth - 12));
+        Canvas.SetLeft(OpenConfirmCard, left);
+        Canvas.SetTop(OpenConfirmCard, pt.Y);
+    }
+
+    private void OnOpenConfirmBackdropClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        CloseOpenConfirmPopup(animate: true);
+    }
+
+    private void OnChooseAnotherVideoClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        CloseOpenConfirmPopup(animate: false);
+        ChooseVideo(false);
+    }
+
+    private static void AnimateConfirmPopupOpen(Grid overlay, Border card, ScaleTransform scale)
+    {
+        overlay.Visibility = Visibility.Visible;
+        card.BeginAnimation(OpacityProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        card.Opacity = 0.0;
+        scale.ScaleX = 0.94;
+        scale.ScaleY = 0.94;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        card.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+    }
+
+    private static void AnimateConfirmPopupClose(Grid overlay, Border card, ScaleTransform scale, bool animate,
+        Action markClosing, Action markClosed)
+    {
+        if (!animate)
+        {
+            card.BeginAnimation(OpacityProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            overlay.Visibility = Visibility.Collapsed;
+            card.Opacity = 1.0;
+            scale.ScaleX = 1.0;
+            scale.ScaleY = 1.0;
+            return;
+        }
+
+        markClosing();
+        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var fade = new DoubleAnimation(card.Opacity, 0.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            markClosed();
+            overlay.Visibility = Visibility.Collapsed;
+            card.BeginAnimation(OpacityProperty, null);
+            card.Opacity = 1.0;
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            scale.ScaleX = 1.0;
+            scale.ScaleY = 1.0;
+        };
+        card.BeginAnimation(OpacityProperty, fade);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+    }
 
     public void ClearTimeline()
     {
@@ -352,6 +494,7 @@ public partial class MainWindow
         ResetProjectFilters();
         _clips.Clear();
         _selectedClip = null;
+        _cleanSnapshot = null;
         _editedPlayhead = 0;
         _userEditedSaveFileName = false;
         RebuildTimeline();

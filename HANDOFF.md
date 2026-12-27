@@ -137,6 +137,52 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
+### Latest UI update (Cancel & Open Video warning pop-up refinement)
+
+Files changed: `MainWindow.xaml`, `MainWindow.History.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- Set **both** `CancelConfirmCard` and `OpenConfirmCard` to `Width="174"`, keeping `Padding="10,12,10,12"` (`10 px` button side margins unchanged).
+- Increased message text side margins from `2,0,2,12` to `5,0,5,12` so text sits **`5 px` farther from each side** than the action button (`15 px` text side margins vs `10 px` button side margins) while preserving the exact same usable text width (`142 px`).
+- Wrapped the Cancel message explicitly as:
+  `Are you sure you` / `want to discard your` / `changes?`
+- Kept button text at `FontSize="11.5"` and preserved the existing three-dot menu open/close animations (`AnimateConfirmPopupOpen` / `AnimateConfirmPopupClose`).
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Off-screen WPF harness (`RenderCheck`, Dark & Light themes, screenshots inspected):**
+  - `CancelConfirmCard = 174.0`, `OpenConfirmCard = 174.0` (identical width).
+  - Exact 3-line Cancel message wrap confirmed visually; `Choose Another Video` fits cleanly with balanced padding.
+  - Animated close confirmed collapsing both overlays cleanly after the `120 ms` animation.
+
+### Latest update (History relative timestamps, Cancel/Open confirmation pop-ups, paused Adjust preview frame lock)
+
+Files changed: `MainWindow.MenuAndFrame.cs`, `MainWindow.History.cs`, `MainWindow.Playback.cs`, `MainWindow.Adjustments.cs`, `Export/ExportTools.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **History relative timestamps (`MainWindow.MenuAndFrame.cs`):**
+  - Replaced `"Open file location"` below each History filename with a smaller, fainter `TextBlock` (`FontSize="10.5"`, `Brush.TextMuted`) displaying the elapsed save time compared to local PC time (rounding down):
+    - `< 1m`: `"Just now"`, `1m`: `"A minute ago"`, `2–59m`: `"{n} minutes ago"`, `1h`: `"An hour ago"`, `2–23h`: `"{n} hours ago"`, `1d`: `"A day ago"`, `2–6d`: `"{n} days ago"`, `7–13d`: `"A week ago"`, `14–29d`: `"{n} weeks ago"`, `30–60d`: `"A month ago"`, `> 60d`: local date formatted like `"December 07, 2026"`.
+  - Refreshes via `RefreshHistoryTimestamps()` when the three-dot menu or History panel opens and uses **one shared** `DispatcherTimer` (`_historyTimestampTimer`, 15 s interval) that starts in `OpenMainMenu()` and stops immediately in `CloseMainMenu()`.
+  - Kept middle-truncated filenames, card file-opening click action, and hover-only `X` removal behavior.
+- **Cancel confirmation pop-up (`MainWindow.xaml`, `MainWindow.History.cs`, `MainWindow.xaml.cs`):**
+  - Added `_cleanSnapshot` (captured in `ResetHistory()` on fresh open) and `HasUnsavedEdits` (`_clips.Count > 0 && _cleanSnapshot != null && !SnapshotsEqual(CaptureSnapshot(), _cleanSnapshot)`). Playback, seeking, zooming, and clip selection do not count as edits.
+  - Clicking `CancelButton` with unsaved edits opens `CancelConfirmOverlay` directly below it (`"Are you sure you want to discard your changes?"` + full-width neutral pill **`Discard Changes`** with red text). Outside click and `Esc` dismiss it and keep edits; `Discard Changes` calls `ClearTimeline()`. With no unsaved edits, `Cancel` clears immediately.
+- **Open Video confirmation pop-up (`MainWindow.xaml`, `MainWindow.History.cs`, `MainWindow.Playback.cs`, `MainWindow.xaml.cs`):**
+  - When `_clips.Count > 0`, clicking `OpenVideoButton` opens `OpenConfirmOverlay` directly below it (`"Opening another video replaces all timeline clips, do you want to proceed?"` + full-width neutral pill **`Choose Another Video`** with red text). Clicking it opens the existing file picker (replacing only after successful load); outside click and `Esc` leave the timeline intact. Empty timelines open the picker directly.
+- **Paused Adjust preview frame lock (`MainWindow.Adjustments.cs`, `Export/ExportTools.cs`):**
+  - **Confirmed cause of one-frame advance:** `MainWindow.Adjustments.cs` previously decoded paused Adjust source frames by calling `ExportTools.DecodeAdjustmentSourceFrameAsync` (`ffmpeg -ss <seconds> -i <path> -frames:v 1`). Because FFmpeg `-ss` and WPF `MediaElement` (Windows Media Foundation) can resolve slightly different frames at a timestamp, swapping `_activeClip.View` for `AdjustedPreviewImage` jumped the visible frame.
+  - **Fix:** Added `CapturePausedAdjustFrame(clip, seconds)` using `VisualBrush(_activeClip.View)` → `RenderTargetBitmap` (only when `view.Opacity >= 0.99`, preserving uncropped/unfiltered source pixels) and `ExportTools.RenderCapturedAdjustedFrameAsync` (pipes that BMP through `scale=out_color_matrix=bt709:out_range=limited,format=yuv444p,setparams=colorspace=bt709:range=limited` + the shared adjustment graph). The captured frame is stored in `_pausedAdjustSourceFrame` (`IsCaptured: true`) and reused across live dragging, release/snap, and subsequent Adjust changes until the user seeks, changes clips, or resumes playback. FFmpeg `-ss` decode remains only as a fallback when no visible player surface exists.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Verified (`RenderCheck`, Dark & Light themes, screenshots inspected):**
+  - All 20 timestamp boundary assertions passed (`0s`/`59s` → `"Just now"`, `60s`/`119s` → `"A minute ago"`, `2m` → `"2 minutes ago"`, `59m 59s` → `"59 minutes ago"`, `1h`/`1h 59m` → `"An hour ago"`, `2h`/`23h 59m` → `"2 hours ago"`/`"23 hours ago"`, `1d` → `"A day ago"`, `2d`/`6d 23h`, `7d`/`13d 23h` → `"A week ago"`, `14d`/`29d 23h` → `"2 weeks ago"`/`"4 weeks ago"`, `30d`/`60d` → `"A month ago"`, Dec 07 2026 → `"December 07, 2026"`).
+  - `IsHistoryTimestampTimerRunning`: `false` initially, `true` while menu open, `false` immediately after `CloseMainMenu`.
+  - History timestamps visually confirmed in Dark & Light themes (smaller, fainter, readable contrast, no `"Open file location"` link).
+  - `OpenConfirmOverlay` and `CancelConfirmOverlay` visually confirmed below their respective buttons in Dark & Light themes; `HasUnsavedEdits` stayed `false` after open and flipped `true` after trim; `Esc` and outside click kept edits intact; `Discard Changes` cleared the timeline.
+  - **Foreground Windows desktop paused Adjust check (`numbered_30fps.mp4`, 30 fps `testsrc2`):** before drag (`00:00:02.000`, frame **`60`**, neutral), during drag (`00:00:02.000`, frame **`60`**, visibly brightened Exposure `+65`), and after release (`00:00:02.000`, frame **`60`**, snapped Exposure `+65`) all remained locked to the exact same frame **`60`**.
+
 ### Latest update (Close both pop-ups on successful export; keep Save Video open on cancel/failure)
 
 Files changed: `MainWindow.Export.cs` and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.

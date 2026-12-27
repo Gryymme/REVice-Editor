@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
@@ -9,6 +10,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using REViceEditor.Export;
 
@@ -31,6 +33,9 @@ public partial class MainWindow
     private bool _syncingSpeedPreset;
     private TimelineClip? _speedDialogClip;
     private bool _isHistorySubmenuOpen;
+    private DispatcherTimer? _historyTimestampTimer;
+
+    public bool IsHistoryTimestampTimerRunning => _historyTimestampTimer?.IsEnabled == true;
 
     public double DraftVideoSpeed => _draftVideoSpeed;
     public string SelectedSpeedPreset => SpeedPresetLabels[_selectedSpeedPresetIndex];
@@ -359,6 +364,7 @@ public partial class MainWindow
             _isAppearanceSubmenuOpen = false;
             AppearanceSubmenuCard.Visibility = Visibility.Collapsed;
             RebuildHistoryListUI();
+            RefreshHistoryTimestamps();
             PositionMainMenu();
         }
 
@@ -408,7 +414,65 @@ public partial class MainWindow
         Border Card,
         Grid ContentHost,
         BlurEffect Blur,
-        Button RemoveButton);
+        Button RemoveButton,
+        TextBlock TimestampText);
+
+    public static string FormatHistoryTimestamp(DateTimeOffset savedAt, DateTimeOffset now)
+    {
+        if (savedAt == default) return "";
+        var savedLocal = savedAt.ToLocalTime();
+        var nowLocal = now.ToLocalTime();
+        var elapsed = nowLocal - savedLocal;
+        if (elapsed.TotalSeconds < 60) return "Just now";
+        long mins = (long)Math.Floor(elapsed.TotalMinutes);
+        if (mins == 1) return "A minute ago";
+        if (mins < 60) return $"{mins} minutes ago";
+        long hours = (long)Math.Floor(elapsed.TotalHours);
+        if (hours == 1) return "An hour ago";
+        if (hours < 24) return $"{hours} hours ago";
+        long days = (long)Math.Floor(elapsed.TotalDays);
+        if (days == 1) return "A day ago";
+        if (days < 7) return $"{days} days ago";
+        if (days < 14) return "A week ago";
+        if (days < 30) return $"{days / 7} weeks ago";
+        if (days <= 60) return "A month ago";
+        return savedLocal.ToString("MMMM dd, yyyy", CultureInfo.InvariantCulture);
+    }
+
+    private void StartHistoryTimestampTimer()
+    {
+        RefreshHistoryTimestamps();
+        if (_historyTimestampTimer == null)
+        {
+            _historyTimestampTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(15)
+            };
+            _historyTimestampTimer.Tick += (_, _) =>
+            {
+                if (MainMenuPopupOverlay.Visibility != Visibility.Visible || _isClosingMainMenu)
+                {
+                    StopHistoryTimestampTimer();
+                    return;
+                }
+                RefreshHistoryTimestamps();
+            };
+        }
+        if (!_historyTimestampTimer.IsEnabled)
+            _historyTimestampTimer.Start();
+    }
+
+    private void StopHistoryTimestampTimer() => _historyTimestampTimer?.Stop();
+
+    private void RefreshHistoryTimestamps()
+    {
+        var now = DateTimeOffset.Now;
+        foreach (var wrapper in HistoryEntriesPanel.Children.OfType<Grid>())
+        {
+            if (wrapper.Tag is HistoryEntryVisual visual)
+                visual.TimestampText.Text = FormatHistoryTimestamp(visual.Entry.SavedAt, now);
+        }
+    }
 
     private void OnHistoryClearAllClick(object sender, RoutedEventArgs e)
     {
@@ -607,40 +671,19 @@ public partial class MainWindow
         };
         nameText.SetResourceReference(TextBlock.ForegroundProperty, "Brush.TextPrimary");
 
-        var openLocationLink = new Button
+        var timestampText = new TextBlock
         {
-            Content = "Open file location",
-            FontSize = 11,
-            FontWeight = FontWeights.Medium,
+            Text = FormatHistoryTimestamp(entry.SavedAt, DateTimeOffset.Now),
+            FontSize = 10.5,
+            FontWeight = FontWeights.Normal,
             Margin = new Thickness(0, 2, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(0),
-            Cursor = Cursors.Hand,
-            ToolTip = entry.FullPath
+            IsHitTestVisible = false
         };
-        openLocationLink.SetResourceReference(Control.ForegroundProperty, "Brush.TrimActive");
-        // No underline while keeping yellow color and click behavior
-        var linkText = new FrameworkElementFactory(typeof(TextBlock));
-        linkText.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(ContentControl.Content))
-        {
-            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
-        });
-        linkText.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
-        {
-            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
-        });
-        openLocationLink.Template = new ControlTemplate(typeof(Button)) { VisualTree = linkText };
-        AutomationProperties.SetName(openLocationLink, $"Open file location for {entry.FileName}");
-        openLocationLink.Click += (_, e) =>
-        {
-            e.Handled = true;
-            OpenHistoryEntry(entry, inExplorer: true);
-        };
+        timestampText.SetResourceReference(TextBlock.ForegroundProperty, "Brush.TextMuted");
 
         textStack.Children.Add(nameText);
-        textStack.Children.Add(openLocationLink);
+        textStack.Children.Add(timestampText);
         Grid.SetColumn(textStack, 1);
 
         contentHost.Children.Add(icon);
@@ -710,7 +753,7 @@ public partial class MainWindow
         Panel.SetZIndex(removeBtn, 2);
         entryWrapper.Children.Add(outerBorder);
         entryWrapper.Children.Add(removeBtn);
-        entryWrapper.Tag = new HistoryEntryVisual(entry, entryWrapper, outerBorder, contentHost, blur, removeBtn);
+        entryWrapper.Tag = new HistoryEntryVisual(entry, entryWrapper, outerBorder, contentHost, blur, removeBtn, timestampText);
 
         void SetRemoveVisible(bool visible)
         {
@@ -898,6 +941,7 @@ public partial class MainWindow
 
         SyncMenuHistoryAndAppearance();
         PositionMainMenu();
+        StartHistoryTimestampTimer();
 
         MainMenuPopupOverlay.Visibility = Visibility.Visible;
         MainMenuCard.BeginAnimation(OpacityProperty, null);
@@ -917,6 +961,7 @@ public partial class MainWindow
     {
         if (_isClosingMainMenu || MainMenuPopupOverlay.Visibility != Visibility.Visible) return;
         _isAppearanceSubmenuOpen = false;
+        StopHistoryTimestampTimer();
 
         if (!animate)
         {

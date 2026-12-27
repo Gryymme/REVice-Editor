@@ -65,7 +65,8 @@ internal static class ExportTools
 {
     private static string Tool(string name) => Path.Combine(AppContext.BaseDirectory, name + ".exe");
     internal static bool FfmpegAvailable => File.Exists(Tool("ffmpeg"));
-    internal static bool Available => FfmpegAvailable && File.Exists(Tool("ffprobe"));
+    internal static bool FfprobeAvailable => File.Exists(Tool("ffprobe"));
+    internal static bool Available => FfmpegAvailable && FfprobeAvailable;
     private static bool? _hasRubberBand;
     internal static string Number(double value) => value.ToString("0.#########", CultureInfo.InvariantCulture);
 
@@ -293,6 +294,63 @@ internal static class ExportTools
                     columns[3].Contains('K'), columns[4][10..]));
             }).ConfigureAwait(false);
         return [.. packets];
+    }
+
+    internal static async Task<double[]> ProbeVideoFrameTimesAsync(string path, CancellationToken token)
+    {
+        double? formatStart = null;
+        var rawTimes = new List<double>();
+        string json = await RunAsync("ffprobe", [
+            "-v", "error", "-protocol_whitelist", "file",
+            "-select_streams", "V:0",
+            "-show_entries", "packet=pts_time,dts_time:format=start_time",
+            "-print_format", "json",
+            path
+        ], token).ConfigureAwait(false);
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("format", out var fmt) &&
+            double.TryParse(Read(fmt, "start_time"), NumberStyles.Float, CultureInfo.InvariantCulture, out double st) &&
+            double.IsFinite(st))
+        {
+            formatStart = st;
+        }
+
+        if (root.TryGetProperty("packets", out var packets))
+        {
+            foreach (var packet in packets.EnumerateArray())
+            {
+                if (double.TryParse(Read(packet, "pts_time"), NumberStyles.Float, CultureInfo.InvariantCulture, out double pts) &&
+                    double.IsFinite(pts))
+                {
+                    rawTimes.Add(pts);
+                }
+                else if (double.TryParse(Read(packet, "dts_time"), NumberStyles.Float, CultureInfo.InvariantCulture, out double dts) &&
+                         double.IsFinite(dts))
+                {
+                    rawTimes.Add(dts);
+                }
+            }
+        }
+
+        if (rawTimes.Count == 0) return [];
+        rawTimes.Sort();
+        double origin = formatStart ?? rawTimes[0];
+        var result = new List<double>(rawTimes.Count);
+        double last = double.NegativeInfinity;
+        foreach (double raw in rawTimes)
+        {
+            double normalized = raw - origin;
+            if (normalized < -0.001) continue;
+            if (normalized < 0) normalized = 0;
+            if (normalized - last > 1e-5)
+            {
+                result.Add(normalized);
+                last = normalized;
+            }
+        }
+        return [.. result];
     }
 
     private static string Read(JsonElement value, string name) =>

@@ -60,8 +60,8 @@
 
     <!-- Playhead & drag-only timestamp bubble -->
     <SolidColorBrush x:Key="Brush.PlayheadLine" Color="#FFB77D00" />
-    <SolidColorBrush x:Key="Brush.PlayheadCap" Color="#FFFFCA24" />
-    <SolidColorBrush x:Key="Brush.PlayheadCapStroke" Color="#FF624600" />
+    <SolidColorBrush x:Key="Brush.PlayheadCap" Color="#FFEAB308" />
+    <SolidColorBrush x:Key="Brush.PlayheadCapStroke" Color="#00000000" />
     <SolidColorBrush x:Key="Brush.TimestampBg" Color="#FFFFCA24" />
     <SolidColorBrush x:Key="Brush.TimestampBorder" Color="#FF624600" />
     <SolidColorBrush x:Key="Brush.TimestampFg" Color="#FF241900" />

@@ -831,10 +831,12 @@ public partial class MainWindow
         double sourceTime = _isPlaying && _activeClip != null ? _activeClip.Position.TotalSeconds : playingClip.SourceTime(_editedPlayhead);
         clip.Speed = speed;
         RecalculateClipStarts();
+        ClearLastSteppedFrame();
         _editedPlayhead = playingClip.EditedTime(sourceTime);
         UpdateTrimVisuals();
         QueueVisibleThumbnails();
         if (clip == _playbackItem) SeekPreview(_editedPlayhead);
+        UpdateFrameStepButtons();
     }
 
     private void OnAudioVolumeReadoutClick(object sender, RoutedEventArgs e)

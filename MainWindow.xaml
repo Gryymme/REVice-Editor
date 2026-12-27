@@ -763,6 +763,38 @@
                             </Grid>
 
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border x:Name="FrameStepCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
+                                    <Border Background="{DynamicResource Brush.ControlGray}"
+                                            BorderBrush="{DynamicResource Brush.ControlGrayBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="14"
+                                            Height="28"
+                                            SnapsToDevicePixels="True">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="PreviousFrameButton"
+                                                    Style="{StaticResource Button.FrameStepSegment}"
+                                                    Tag="Left"
+                                                    Click="OnPreviousFrameClick"
+                                                    IsEnabled="False"
+                                                    ToolTip="Previous frame (,)"
+                                                    AutomationProperties.Name="Previous frame">
+                                                <Control Style="{StaticResource Icon.ChevronLeft}" Width="12" Height="12" Margin="2,0,0,0" />
+                                            </Button>
+                                            <Border Width="1"
+                                                    Margin="0,5"
+                                                    Background="{DynamicResource Brush.ControlGrayBorder}" />
+                                            <Button x:Name="NextFrameButton"
+                                                    Style="{StaticResource Button.FrameStepSegment}"
+                                                    Tag="Right"
+                                                    Click="OnNextFrameClick"
+                                                    IsEnabled="False"
+                                                    ToolTip="Next frame (.)"
+                                                    AutomationProperties.Name="Next frame">
+                                                <Control Style="{StaticResource Icon.ChevronRight}" Width="12" Height="12" Margin="0,0,2,0" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
+                                </Border>
                                 <Border x:Name="ZoomOutCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
                                     <Button x:Name="ZoomOutButton"
                                             Style="{StaticResource Button.TimelineIcon}"
@@ -787,7 +819,7 @@
                                                   Click="OnSpeedToggleClick"
                                                   ToolTip="Speed"
                                                   AutomationProperties.Name="Speed">
-                                        <TextBlock Text="&#xEC4A;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
+                                        <Control Style="{StaticResource Icon.Speedometer}" Width="15" Height="15" />
                                     </ToggleButton>
                                 </Border>
                                 <Border x:Name="AddVideoCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">

@@ -151,6 +151,7 @@ public partial class MainWindow
     private void DisposeTimelineClip(TimelineClip clip)
     {
         ClearThumbnails(clip);
+        CancelFrameTimesProbe(clip);
         clip.Compatibility?.Dispose();
         clip.StereoPreview?.Dispose();
         clip.MonoPreview?.Dispose();

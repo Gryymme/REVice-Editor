@@ -137,7 +137,66 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
-### Latest fix (Video timeline filmstrip right-click & disabled-button CursorHost guard)
+### Latest update (Frame stepping, joined controls, context menu dividers, Black Point/Speed icons, light scrubber & empty state)
+
+Files changed: `MainWindow.FrameStep.cs` (new), `Export/ExportTools.cs`, `Themes/Theme.Light.xaml`, `Themes/Controls.xaml`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Timeline.cs`, `MainWindow.Thumbnails.cs`, `MainWindow.Playback.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.ContextMenus.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Light-mode scrubber outline removed:** `Brush.PlayheadCapStroke` set to `#00000000` (transparent) in `Themes/Theme.Light.xaml` and `Brush.PlayheadCap` set to `#FFEAB308` to stay crisp and legible over the filmstrip without an outline (dark mode unchanged).
+- **Horizontal dividers in all custom right-click menus (`MainWindow.ContextMenus.cs`):** Added `MenuSeparator` (`1px` `Brush.FloatingPanelBorder` line) between related groups in `ShowHistoryContextMenu`, `ShowGeneralContextMenu`, `ShowTimelineContextMenu`, and `ShowToolContextMenu`. Fixed stale menu height measurement on flip/clamp by calling `InvalidateMeasure()` on `ContextMenuItemsPanel` and `ContextMenuCard` before `Measure(...)` (preventing bottom clipping when opening a taller menu after a shorter one).
+- **Black Point glyph redesign (`MainWindow.xaml.cs`):** Replaced with a `16×16` white-filled inner circle, `1.5px` ring bound to the parent `RadioButton.Foreground`, and a centered `6.5×6.5` solid black dot — clearly legible in both themes, selected and unselected.
+- **Adjust Video Speed icon replacement (`Themes/Controls.xaml`, `MainWindow.xaml`, `MainWindow.ContextMenus.cs`):** Added reusable vector `Icon.Speedometer` (full circular dial, 3 subtle ticks, diagonal needle, center pivot dot) used on both `SpeedToggleButton` and the Timeline menu's `Change Video Speed` item. Aligned `Toggle.TimelineIcon` default foreground to `Brush.TextSecondary` (hover `Brush.TextPrimary`) to match neighboring timeline buttons.
+- **Empty-state Video-tab buttons (`Themes/Controls.xaml`):** Removed `Opacity="0.4"` / `Cursor="Arrow"` from `IsEnabled="False"` triggers on `Toggle.PlayPause` and `Toggle.TimelineIcon` so all Video-tab buttons retain normal appearance when empty while remaining unclickable with `Cursor="No"` via `Border.DisabledCursorHost`. Added `FrameStepCursorHost` around the new joined frame-step pill. On populated timelines, `Button.FrameStepSegment` uses a `MultiDataTrigger` (`IsEnabled=False && HasTimelineClips=True`) to subtly dim only the unavailable endpoint direction.
+- **Joined frame-step controls & Timeline menu (`MainWindow.xaml`, `Themes/Controls.xaml`, `MainWindow.ContextMenus.cs`):** Added a joined pill immediately left of `ZoomOutButton` with `PreviousFrameButton` (`Icon.ChevronLeft`, tooltip `Previous frame (,)`) and `NextFrameButton` (`Icon.ChevronRight`, tooltip `Next frame (.)`), keeping the scrollbar ending cleanly before the button group even at `760×560`. Added `Previous Frame` and `Next Frame` (using the same chevron icons) to the Timeline right-click menu between `Trim Right` and `Zoom-in`, separated groups (trim / frame-stepping / zoom / history / clip) with 4 dividers, and removed `Save Video Frame as Photo` from the Timeline menu only (retained in the General menu and three-dot menu).
+- **VFR-aware frame stepping & shortcuts (`MainWindow.FrameStep.cs`, `Export/ExportTools.cs`, `MainWindow.Playback.cs`, `MainWindow.xaml.cs`, `MainWindow.Timeline.cs`, `MainWindow.Thumbnails.cs`, `MainWindow.MenuAndFrame.cs`):**
+  - Added `ExportTools.FfprobeAvailable` and `ExportTools.ProbeVideoFrameTimesAsync` reading `ffprobe` packet `pts_time` (falling back to `dts_time` if needed), normalizing against `format.start_time`, sorting into presentation order, and deduplicating within `1e-5` s. Results are pre-warmed asynchronously in `OnPreviewClipOpened` and cached per `TimelineClip` (canceled/disposed in `DisposeTimelineClip`).
+  - Routed toolbar buttons (`OnPreviousFrameClick`/`OnNextFrameClick`), context-menu items, and `,` / `.` shortcuts (`Key.OemComma` / `Key.OemPeriod`, `ModifierKeys.None`, guarded against text inputs, modals, and open menus) through `StepFrame(int direction)`.
+  - Pauses playback before stepping, tracks exact stepped `(Clip, Index, EditedTime)` to avoid float round-trip drift during repeated steps (cleared on manual seek/play/trim/speed change), preserves exact source PTS via `_requestedPosition`, maps edited position across clip speed (`FrameEditedTime`), and crosses trimmed clip joins between last retained frame of clip `n` and first retained frame of clip `n+1`.
+  - Disables `Previous Frame` at sequence start, `Next Frame` at sequence end, and both on an empty timeline. Calls `ShowTimestampBriefly()` after every successful step to show/update `PlayheadTimestampBubble` and restart its fade timer. Preserves Adjust, Filters, and Crop effects on the displayed frame.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` (and dependent `RenderCheck` build) — **0 Warning(s), 0 Error(s)**.
+- **Foreground Windows desktop verification (`RenderCheck.exe` via Win32 `mouse_event`/`keybd_event` + visual screenshot inspection):**
+  - Empty state at `760×560` (Light & Dark): all 7 cursor hosts (`PlayPause`, `FrameStep`, `ZoomOut`, `ZoomIn`, `Speed`, `AddVideo`, `RemoveVideo`) report `Cursors.No`; all 8 buttons unclickable with full `Opacity = 1.0` (including inner `Circle` borders on `PlayPauseButton` and `SpeedToggleButton`); `,`/`.` inactive; uniform icon tone and clean scrollbar fit at narrow width.
+  - Real VFR fixture (`vfr_clip.mkv`, 7 distinct colored frames with exact PTS `0.000, 0.160, 0.560, 0.640, 1.240, 1.520, 2.000`): Next button → `0.160s`, `.` → `0.560s` (`+0.40s`), `.` → `0.640s` (`+0.08s`), `,` → `0.560s`, Prev button → `0.160s`, Timeline menu `Next Frame` stepped forward; `PreviousFrameButton` disabled at frame 0 and `NextFrameButton` disabled at `2.000s`. Timestamp bubble appeared on every step (`00:00.1` → `00:00.5` → `00:00.6`), stayed readable across repeated steps, and faded to `Collapsed` after stepping stopped.
+  - Menus & dividers (visually inspected in Light & Dark): Timeline menu shows `Trim Left | Trim Right | --- | Previous Frame | Next Frame | --- | Zoom-in | Zoom-out | --- | Undo Changes | Redo Changes | --- | Change Video Speed | Add a Video to the Right | Remove Selected Video` (4 dividers, no `Save Video Frame as Photo`, flips upward cleanly with no clipping in Light mode). General menu retains `Save Video Frame as Photo` with 2 dividers. Adjust tool menu has 2 dividers.
+  - Visual screenshots inspected: light scrubber cap has no outline and stays legible; Black Point glyph displays white inner circle, contrasting ring, and centered black dot in all 4 combinations (light/dark × selected/unselected); full circular speedometer icon legible at both toolbar and menu sizes.
+  - Trimmed clip join (`cfr_clip1.mp4` `[0.30, 0.70]` + `cfr_clip2.mp4` `[0.40, 0.90]`): stepping forward from clip 1's last retained frame landed on `edited=0.400s / srcPos=0.400s` (clip 2 first retained frame); stepping backward returned to `edited=0.300s / srcPos=0.600s` (clip 1 last retained frame).
+  - Speed-adjusted clip (`2.0x` on trimmed clip 1): stepping forward 1 source frame (`0.100s`) mapped to `edited=0.050s / srcPos=0.400s`.
+  - Shortcut modal guard (Save modal open) and Filter look preservation across frame step passed.
+
+Known frame-accuracy limitations:
+- Frame-accurate VFR stepping relies on `ffprobe.exe` beside the executable to read container packet `pts_time`/`dts_time`. If `ffprobe.exe` is missing or cannot parse a file, stepping refuses to approximate VFR with a fixed FPS interval and displays a status notice.
+- Verification fixtures were intra-frame (`-g 1`) H.264; on long-GOP inter-frame footage, WPF `MediaElement` seeking can exhibit minor decoder latency or frame-boundary rounding depending on the installed Windows decoder.
+- The existing playhead timestamp bubble formats time as `MM:SS.d` (tenths of a second), so stepping between consecutive frames within the same 100 ms bucket updates the preview and scrubber position while showing the same rounded tenth.
+
+### Previous fix (Incomplete Video timeline right-click: filmstrip `RepeatButton` track vs. scrubber `Thumb`)
+
+Files changed: `MainWindow.ContextMenus.cs` and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Root cause confirmed:
+- Inside `Themes/Controls.xaml` (`Slider.PlayheadScrubber`), `PlayheadSlider` (`Panel.ZIndex="3"`, `VerticalAlignment="Stretch"`) covers `FilmstripWell`. Its invisible track segments (`Track.DecreaseRepeatButton` and `Track.IncreaseRepeatButton`) are `RepeatButton`s (a subclass of `ButtonBase`), whereas `PlayheadThumb` is a `Thumb` (subclass of `Control`, **not** `ButtonBase`).
+- Because the non-tool `ButtonBase` suppression guard ran **before** the `TimelineHost` filmstrip check in `OnWindowPreviewMouseRightButtonUp`, right-clicks directly on the scrubber thumb bypassed the guard and opened the `Timeline` menu, while right-clicks anywhere else on the filmstrip hit the invisible `RepeatButton` track and were swallowed.
+
+Implemented (`MainWindow.ContextMenus.cs`):
+- Reordered **Step 2 (Video Timeline Filmstrip)** ahead of the `ButtonBase` / `*CursorHost` suppression guard (**Step 3**) in `OnWindowPreviewMouseRightButtonUp`.
+- Combined `inFilmstrip` (visible `FilmstripWell` intersected with `TimelineScrollViewer` viewport) and `onScrubber` (`IsInsideElement(source, PlayheadSlider)` within the visible `TimelineScrollViewer` viewport) so the elevated scrubber cap, invisible `RepeatButton` track, thumbnails, dimming masks, and placeholder areas all route through the **exact same single timeline menu path**.
+- Resolves `clip = StripAt(x)` and `sourceTime = Math.Clamp(clip.ShownStart + (x - clip.StripLeft) / SourceStripScale(clip), 0, clip.Duration)` **before** calling `SelectClip(clip)`, then seeks via `SeekPreview(clip.EditedTime(sourceTime))` and calls `ShowTimelineContextMenu(pt, clip, sourceTime)`.
+- Kept **Step 3** (`FindAncestor<ButtonBase>(source)` and `FindAncestorByNameSuffix(source, "CursorHost") != null`) immediately afterward so toolbar buttons (enabled or disabled) remain excluded.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` (verified via dependent `RenderCheck` build) — **0 Warning(s), 0 Error(s)**.
+- **Foreground Windows desktop real OS right-click test (`RenderCheck.exe` via Win32 `SetCursorPos` + `mouse_event`, with `PlayheadSlider.IsEnabled = true` matching a real loaded clip):**
+  - Single clip (`10s`, scrubber at `0.00s`), right-click middle (~`5.00s`) → `playhead=5.00s`, `sliderVal=5.00`, `menuOpen=True`, `kind=Timeline`.
+  - Single clip (`10s`, scrubber at `0.00s`), right-click near end (~`8.80s`) → `playhead=8.80s`, `sliderVal=8.80`, `menuOpen=True`, `kind=Timeline`.
+  - Left-click seeking (`~2.50s`) → `playhead=2.51s`, `menuOpen=False`.
+  - Multi-clip (`2 × 10s`, scrubber at `0.00s`), right-click clip 2 middle (~`15.00s`) → `c2Sel=True`, `playhead=15.00s`, `menuOpen=True`, `kind=Timeline`.
+  - Multi-clip (`2 × 10s`, scrubber at `0.00s`), right-click clip 2 near end (~`18.80s`) → `c2Sel=True`, `playhead=18.81s`, `menuOpen=True`, `kind=Timeline`.
+  - Zoomed & scrolled (`zoom=2.5`, `offset=1206`), right-click visible clip 2 middle (`wellX=1632`) → `c2Sel=True`, `playhead=13.70s`, `menuOpen=True`, `kind=Timeline`; right-click near end (`wellX=1982`) → `playhead=16.83s`, `menuOpen=True`, `kind=Timeline`.
+  - Scrubber cap (`Border` inside `PlayheadThumb`, `inScroll=(227.0,25.0)` after resetting zoom to `1.0` and seeking to `5.0s`) → `menuOpen=True`, `kind=Timeline`. (An earlier test run failed with `src=Grid('TimelineHost')` / `kind=General` solely because `RenderCheck` had not set `PlayheadSlider.IsEnabled = true`, unlike `ApplyStaticPreviewState` in the real app; enabling it confirmed the `Border → PlayheadThumb → PlayheadSlider → TimelineHost` chain routes directly to `Timeline`.)
+  - Toolbar button exclusions: right-clicking `PlayPauseButton`, `OpenVideoButton`, `ZoomInButton`, and `ZoomOutButton` each opened **no** menu.
+
+### Previous fix (Video timeline filmstrip right-click & disabled-button CursorHost guard)
 
 Files changed: `MainWindow.ContextMenus.cs` and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
 

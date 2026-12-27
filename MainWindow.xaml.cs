@@ -332,9 +332,31 @@ public partial class MainWindow : Window
             if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
                 return;
 
+            if (e.Key == Key.Space)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat)
+                    TogglePlayback();
+                return;
+            }
+        }
+
+        if ((e.Key is Key.OemComma or Key.OemPeriod) && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (ExportProgressModalOverlay.IsVisible || CustomValueModalOverlay.IsVisible || IsAdjustSpeedModalOpen ||
+                SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible ||
+                AddVideoModalOverlay.IsVisible || CancelConfirmOverlay.IsVisible || OpenConfirmOverlay.IsVisible ||
+                ContextMenuOverlay.IsVisible || MainMenuPopupOverlay.IsVisible)
+            {
+                return;
+            }
+            if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
+                return;
+            if (_clips.Count == 0)
+                return;
+
             e.Handled = true;
-            if (!e.IsRepeat)
-                TogglePlayback();
+            StepFrame(e.Key == Key.OemComma ? -1 : 1);
             return;
         }
 
@@ -1149,12 +1171,27 @@ public partial class MainWindow : Window
 
         if (name == "BLACK POINT")
         {
-            var outer = new Ellipse { Width = 18, Height = 18, StrokeThickness = 1.5 }.WithDynamicStroke("Brush.TextPrimary");
-            var inner = new Ellipse { Width = 8, Height = 8 };
-            inner.SetResourceReference(Shape.FillProperty, "Brush.TextPrimary");
+            var innerCircle = new Ellipse
+            {
+                Width = 16,
+                Height = 16,
+                StrokeThickness = 1.5,
+                Fill = Brushes.White
+            };
+            innerCircle.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding("Foreground")
+            {
+                RelativeSource = new System.Windows.Data.RelativeSource(
+                    System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(RadioButton), 1)
+            });
+            var blackDot = new Ellipse
+            {
+                Width = 6.5,
+                Height = 6.5,
+                Fill = Brushes.Black
+            };
             var g = new Grid { Width = 20, Height = 20 };
-            g.Children.Add(outer);
-            g.Children.Add(inner);
+            g.Children.Add(innerCircle);
+            g.Children.Add(blackDot);
             return g;
         }
 
@@ -1311,6 +1348,7 @@ public partial class MainWindow : Window
         UpdatePlayheadOverlayLine();
         if (_isDraggingPlayhead || PlayheadTimestampBubble.Visibility == Visibility.Visible)
             UpdateTimestampBubblePositionAndText();
+        UpdateFrameStepButtons();
     }
 
     /// <summary>

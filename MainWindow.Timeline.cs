@@ -41,6 +41,10 @@ public partial class MainWindow
         public CompatiblePreview? MonoPreview { get; set; }
         public CompatiblePreview? SpeedPreview { get; set; }
         public int SpeedPreviewChannels { get; set; }
+        public double[]? FrameTimes { get; set; }
+        public bool FrameTimesFailed { get; set; }
+        public CancellationTokenSource? FrameTimesJob { get; set; }
+        public Task<double[]?>? FrameTimesTask { get; set; }
         public BitmapSource?[] Frames { get; } = new BitmapSource?[VideoThumbnailReader.SlotCount];
         public HashSet<int> Attempted { get; } = [];
         public CancellationTokenSource? ThumbnailJob { get; set; }
@@ -225,6 +229,7 @@ public partial class MainWindow
     private void UpdateClipSelection()
     {
         RemoveVideoButton.IsEnabled = _selectedClip != null && _clips.Count > 0;
+        UpdateFrameStepButtons();
     }
 
     private void TrimSelected(bool start, double seconds)
@@ -244,8 +249,10 @@ public partial class MainWindow
         clip.VisualTrimStart = start;
         clip.VisualTrimEnd = end;
         RecalculateClipStarts();
+        ClearLastSteppedFrame();
         SeekPreview(previous.EditedTime(sourceTime));
         UpdateTrimVisuals();
+        UpdateFrameStepButtons();
     }
 
     private void UpdateSelectedTrimVisuals(TimelineClip clip, double width)

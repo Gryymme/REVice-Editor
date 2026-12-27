@@ -292,6 +292,7 @@ public partial class MainWindow
             _clips.Add(item);
             PushUndoSnapshot(before);
             RebuildTimeline();
+            EnsureFrameTimesLoaded(item);
             UpdateHistoryPill(_clips.Count > 0, animate: _isLoaded);
             SetPreviewStatus("");
             return;
@@ -320,6 +321,7 @@ public partial class MainWindow
         ApplyStaticPreviewState(isEmpty: false);
         SetValue(IsInitialVideoLoadingPropertyKey, false);
         SeekPreview(0);
+        EnsureFrameTimesLoaded(item);
         SetTimelineZoom(MinZoom);
         SetPreviewStatus("");
     }
@@ -498,6 +500,7 @@ public partial class MainWindow
 
         if (playing)
         {
+            ClearLastSteppedFrame();
             ShowTimestampBubble();
             if (_activeClip != null && _playbackItem != null)
             {
@@ -506,15 +509,18 @@ public partial class MainWindow
                 _activeClip.Position = TimeSpan.FromSeconds(_playbackItem.SourceTime(_editedPlayhead));
             }
             _playbackTimer.Start();
+            UpdateFrameStepButtons();
         }
         else
         {
+            ClearLastSteppedFrame();
             _playbackTimer.Stop();
             _activeClip?.Pause();
             if (capturePosition && _activeClip is { } player && _playbackItem is { } clip)
                 SetPlayheadFromPlayback(clip.EditedTime(player.Position.TotalSeconds));
             if (!_isDraggingPlayhead && !_timestampFadeTimer.IsEnabled)
                 HideTimestampBubbleImmediate();
+            UpdateFrameStepButtons();
         }
         RefreshAdjustedPreview();
     }
@@ -537,12 +543,21 @@ public partial class MainWindow
     private void SeekPreview(double seconds)
     {
         if (_clips.Count == 0) return;
+        bool fromFrameStep = _seekingViaFrameStep;
+        if (!fromFrameStep)
+            ClearLastSteppedFrame();
         SetPlayheadFromPlayback(seconds);
         seconds = _editedPlayhead;
         if (_isPlaying && seconds >= TimelineDuration)
             SetPreviewPlaying(false);
-        var item = ClipAt(seconds);
-        _requestedPosition = item.SourceTime(seconds);
+        var item = fromFrameStep && _lastSteppedFrame is { } stepped
+            ? stepped.Clip
+            : ClipAt(seconds);
+        _requestedPosition = fromFrameStep && _lastSteppedFrame is { } exact &&
+                             exact.Clip.FrameTimes is { Length: > 0 } ft &&
+                             exact.Index >= 0 && exact.Index < ft.Length
+            ? ft[exact.Index]
+            : item.SourceTime(seconds);
         bool speedPreview = NeedsSpeedPreview(item);
         int channels = SpeedPreviewChannels;
         if (_playbackItem == item && _speedPreviewJob != null && _speedPreviewRequest == (item.Speed, channels))

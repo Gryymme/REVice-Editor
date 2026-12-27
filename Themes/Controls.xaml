@@ -555,10 +555,6 @@
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Circle" Property="Background" Value="{DynamicResource Brush.ControlGrayPressed}" />
                         </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Circle" Property="Opacity" Value="0.4" />
-                            <Setter Property="Cursor" Value="Arrow" />
-                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -1476,7 +1472,7 @@
     <Style x:Key="Toggle.TimelineIcon" TargetType="ToggleButton">
         <Setter Property="Width" Value="28" />
         <Setter Property="Height" Value="28" />
-        <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
         <Setter Property="Background" Value="{DynamicResource Brush.ControlGray}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.ControlGrayBorder}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -1497,6 +1493,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Circle" Property="Background" Value="{DynamicResource Brush.ControlGrayHover}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="Circle" Property="Background" Value="{DynamicResource Brush.ControlGrayPressed}" />
@@ -1506,10 +1503,126 @@
                             <Setter TargetName="Circle" Property="BorderBrush" Value="{DynamicResource Brush.AdjustCircleSelectedBorder}" />
                             <Setter Property="Foreground" Value="{DynamicResource Brush.AdjustCircleSelectedFg}" />
                         </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="Circle" Property="Opacity" Value="0.4" />
-                            <Setter Property="Cursor" Value="Arrow" />
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Full circular speedometer icon with clear diagonal needle -->
+    <Style x:Key="Icon.Speedometer" TargetType="Control">
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Viewbox Stretch="Uniform">
+                        <Canvas Width="24" Height="24">
+                            <Ellipse Canvas.Left="2.5" Canvas.Top="2.5" Width="19" Height="19"
+                                     Stroke="{TemplateBinding Foreground}"
+                                     StrokeThickness="2.1" />
+                            <Line X1="12" Y1="5.2" X2="12" Y2="7.0"
+                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <Line X1="5.2" Y1="12" X2="7.0" Y2="12"
+                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <Line X1="18.8" Y1="12" X2="17.0" Y2="12"
+                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <Line X1="12" Y1="12.5" X2="16.8" Y2="7.4"
+                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            <Ellipse Canvas.Left="9.9" Canvas.Top="10.4" Width="4.2" Height="4.2"
+                                     Fill="{TemplateBinding Foreground}" />
+                        </Canvas>
+                    </Viewbox>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Single chevron icons for Previous / Next Frame -->
+    <Style x:Key="Icon.ChevronLeft" TargetType="Control">
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Viewbox Stretch="Uniform">
+                        <Canvas Width="14" Height="14">
+                            <Path Data="M 9,2.5 L 4.5,7 L 9,11.5"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.8"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" />
+                        </Canvas>
+                    </Viewbox>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="Icon.ChevronRight" TargetType="Control">
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ButtonBase}}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Control">
+                    <Viewbox Stretch="Uniform">
+                        <Canvas Width="14" Height="14">
+                            <Path Data="M 5,2.5 L 9.5,7 L 5,11.5"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="1.8"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" />
+                        </Canvas>
+                    </Viewbox>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Half-button inside the joined Previous/Next Frame pill -->
+    <Style x:Key="Button.FrameStepSegment" TargetType="Button">
+        <Setter Property="Width" Value="27" />
+        <Setter Property="Height" Value="26" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusVisual.Circle}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="RootBorder"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="13,0,0,13"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter x:Name="ContentHost"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="Right">
+                            <Setter TargetName="RootBorder" Property="CornerRadius" Value="0,13,13,0" />
                         </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource Brush.ControlGrayHover}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextPrimary}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="RootBorder" Property="Background" Value="{DynamicResource Brush.ControlGrayPressed}" />
+                        </Trigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsEnabled, RelativeSource={RelativeSource Self}}" Value="False" />
+                                <Condition Binding="{Binding HasTimelineClips, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter TargetName="ContentHost" Property="Opacity" Value="0.35" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </MultiDataTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

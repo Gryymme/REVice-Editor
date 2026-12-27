@@ -34,7 +34,10 @@ public partial class MainWindow
         string? IconGlyph,
         bool IsEnabled,
         Action Execute,
-        UIElement? CustomIcon = null);
+        UIElement? CustomIcon = null,
+        bool IsSeparator = false);
+
+    private static readonly ContextMenuEntry MenuSeparator = new("", null, false, static () => { }, IsSeparator: true);
 
     private bool _isClosingContextMenu;
     private bool _isClosingCustomValueModal;
@@ -121,18 +124,12 @@ public partial class MainWindow
             return;
         }
 
-        // 1b. Never open Timeline or General menu on actual buttons (or disabled button cursor hosts)
-        var hitButton = FindAncestor<ButtonBase>(source);
-        if ((hitButton != null && !IsEligibleToolControl(source, out _, out _, out _)) ||
-            FindAncestorByNameSuffix(source, "CursorHost") != null)
-        {
-            e.Handled = true;
-            return;
-        }
-
         // 2. Video Timeline Filmstrip (Video tab, clip loaded)
-        // Note: PlayheadSlider (Panel.ZIndex=3) covers the entire FilmstripWell, so hit-test the visible
-        // FilmstripWell rectangle for any source inside TimelineHost (while keeping toolbar buttons excluded).
+        // Must run BEFORE ButtonBase suppression because PlayheadSlider (Panel.ZIndex=3) covers the full
+        // filmstrip and its invisible track segments are RepeatButtons (a ButtonBase subclass).
+        // Checking TimelineHost + visible FilmstripWell/TimelineScrollViewer bounds keeps toolbar buttons
+        // excluded while routing the scrubber, track RepeatButtons, thumbnails, dimming masks, and
+        // placeholder areas through this single timeline menu path.
         if (_activeVisiblePanelIndex == 0 && _clips.Count > 0 && IsInsideElement(source, TimelineHost))
         {
             Point filmPt = e.GetPosition(FilmstripWell);
@@ -141,7 +138,10 @@ public partial class MainWindow
                 filmPt.Y >= 0 && filmPt.Y <= FilmstripWell.ActualHeight &&
                 scrollPt.X >= 0 && scrollPt.X <= TimelineScrollViewer.ViewportWidth &&
                 scrollPt.Y >= 0 && scrollPt.Y <= TimelineScrollViewer.ViewportHeight;
-            if (inFilmstrip)
+            bool onScrubber = IsInsideElement(source, PlayheadSlider) &&
+                scrollPt.X >= 0 && scrollPt.X <= TimelineScrollViewer.ViewportWidth &&
+                scrollPt.Y >= 0 && scrollPt.Y <= TimelineScrollViewer.ViewportHeight;
+            if (inFilmstrip || onScrubber)
             {
                 // Resolve clip and exact source timestamp BEFORE SelectClip (which can shift/expand the strip).
                 double x = filmPt.X;
@@ -158,7 +158,17 @@ public partial class MainWindow
             }
         }
 
-        // 3. Eligible Adjust / Filters / Crop tool button
+        // 3. Never open General menu on actual buttons (except eligible Adjust/Filters/Crop tool buttons)
+        //    or on disabled-button *CursorHost wrapper borders.
+        var hitButton = FindAncestor<ButtonBase>(source);
+        if ((hitButton != null && !IsEligibleToolControl(source, out _, out _, out _)) ||
+            FindAncestorByNameSuffix(source, "CursorHost") != null)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // 4. Eligible Adjust / Filters / Crop tool button
         if (IsEligibleToolControl(source, out var kind, out var toolName, out var control))
         {
             if (control is RadioButton rb && rb.IsChecked != true)
@@ -174,9 +184,8 @@ public partial class MainWindow
             return;
         }
 
-        // 4. General menu MUST NEVER open over any other ButtonBase (including its icon/label), Slider, or ComboBox.
-        if (FindAncestor<ButtonBase>(source) != null ||
-            FindAncestor<Slider>(source) != null ||
+        // 5. Suppress General menu over remaining Sliders or ComboBoxes.
+        if (FindAncestor<Slider>(source) != null ||
             FindAncestor<ComboBox>(source) != null)
         {
             e.Handled = true;
@@ -264,7 +273,9 @@ public partial class MainWindow
         {
             new("Open", "\uE8E5", true, () => OpenHistoryEntry(entry, inExplorer: false)),
             new("Open File Location", "\uE8DA", true, () => OpenHistoryEntry(entry, inExplorer: true)),
+            MenuSeparator,
             new("Convert File", null, true, LaunchClipClipGoOrFallback, CustomIcon: CreateClipClipGoChevronsIcon()),
+            MenuSeparator,
             new("Clear from List", "\uE74D", true, () =>
                 AnimateRemoveHistoryEntry(entry, visual.Wrapper, visual.Card, visual.ContentHost, visual.Blur, visual.RemoveButton))
         };
@@ -276,8 +287,10 @@ public partial class MainWindow
         var items = new List<ContextMenuEntry>
         {
             new("Open Another Video", "\uE8E5", true, () => OnOpenVideoClick(OpenVideoButton, new RoutedEventArgs())),
+            MenuSeparator,
             new("Undo Changes", "\uE7A7", CanUndo, () => Undo()),
             new("Redo Changes", "\uE7A6", CanRedo, () => Redo()),
+            MenuSeparator,
             new("Save Video Frame as Photo", null, CanCaptureVideoFrame, OpenSaveFrameModal, CustomIcon: CreateSaveFrameIcon())
         };
         OpenContextMenu(ContextMenuKind.General, items, pointerInRoot);
@@ -307,13 +320,18 @@ public partial class MainWindow
                 RecordCurrentStateForUndo();
                 TrimSelected(start: false, clickedSourceTime ?? _selectedClip.SourceTime(_editedPlayhead));
             }, CustomIcon: CreateTrimEdgeIcon(left: false)),
+            MenuSeparator,
+            new("Previous Frame", null, CanStepFrame(-1), () => StepFrame(-1), CustomIcon: CreateChevronIcon(left: true)),
+            new("Next Frame", null, CanStepFrame(1), () => StepFrame(1), CustomIcon: CreateChevronIcon(left: false)),
+            MenuSeparator,
             new("Zoom-in", "\uE8A3", HasTimelineClips, () => SetTimelineZoom(_timelineZoom + ZoomStep)),
             new("Zoom-out", "\uE71F", canZoomOut, () => SetTimelineZoom(_timelineZoom - ZoomStep)),
+            MenuSeparator,
             new("Undo Changes", "\uE7A7", CanUndo, () => Undo()),
             new("Redo Changes", "\uE7A6", CanRedo, () => Redo()),
-            new("Change Video Speed", "\uEC4A", hasClip, OpenAdjustSpeedModal),
+            MenuSeparator,
+            new("Change Video Speed", null, hasClip, OpenAdjustSpeedModal, CustomIcon: CreateSpeedometerMenuIcon()),
             new("Add a Video to the Right", "\uE710", _clips.Count > 0, OpenAddVideoModal),
-            new("Save Video Frame as Photo", null, CanCaptureVideoFrame, OpenSaveFrameModal, CustomIcon: CreateSaveFrameIcon()),
             new("Remove Selected Video", "\uE74D", hasClip, () => OnRemoveVideoClick(RemoveVideoButton, new RoutedEventArgs()))
         };
         OpenContextMenu(ContextMenuKind.Timeline, items, pointerInRoot);
@@ -334,8 +352,10 @@ public partial class MainWindow
         var items = new List<ContextMenuEntry>
         {
             new("Set a Custom Value", "\uE70F", canSetCustom, () => OpenCustomValueForTool(kind, toolName)),
+            MenuSeparator,
             new("Undo Changes", "\uE7A7", CanUndo, () => Undo()),
             new("Redo Changes", "\uE7A6", CanRedo, () => Redo()),
+            MenuSeparator,
             new("Reset to Default", "\uE777", CanResetTool(kind, toolName), () => ResetSingleTool(kind, toolName))
         };
         OpenContextMenu(kind, items, pointerInRoot);
@@ -438,6 +458,19 @@ public partial class MainWindow
 
         foreach (var item in items)
         {
+            if (item.IsSeparator)
+            {
+                var divider = new Border
+                {
+                    Height = 1,
+                    Margin = new Thickness(10, 4, 10, 4),
+                    IsHitTestVisible = false
+                };
+                divider.SetResourceReference(Border.BackgroundProperty, "Brush.FloatingPanelBorder");
+                ContextMenuItemsPanel.Children.Add(divider);
+                continue;
+            }
+
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -488,7 +521,10 @@ public partial class MainWindow
             ContextMenuItemsPanel.Children.Add(btn);
         }
 
-        // Measure to clamp & flip beside pointer within visible window bounds
+        // Measure to clamp & flip beside pointer within visible window bounds.
+        // InvalidateMeasure forces recalculation when switching from a shorter menu to a taller one.
+        ContextMenuItemsPanel.InvalidateMeasure();
+        ContextMenuCard.InvalidateMeasure();
         ContextMenuCard.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         double w = Math.Max(ContextMenuCard.MinWidth, ContextMenuCard.DesiredSize.Width);
         double h = ContextMenuCard.DesiredSize.Height;
@@ -757,6 +793,24 @@ public partial class MainWindow
     // -------------------------------------------------------------------
     // Icon & visual-tree helpers
     // -------------------------------------------------------------------
+    private UIElement CreateChevronIcon(bool left) => new Control
+    {
+        Style = (Style)FindResource(left ? "Icon.ChevronLeft" : "Icon.ChevronRight"),
+        Width = 12,
+        Height = 12,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    private UIElement CreateSpeedometerMenuIcon() => new Control
+    {
+        Style = (Style)FindResource("Icon.Speedometer"),
+        Width = 14,
+        Height = 14,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
     private UIElement CreateTrimEdgeIcon(bool left)
     {
         var canvas = new Canvas { Width = 14, Height = 14 };

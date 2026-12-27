@@ -132,6 +132,7 @@ public partial class MainWindow : Window
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewMouseRightButtonDown += OnWindowPreviewMouseRightButtonDown;
         PreviewMouseRightButtonUp += OnWindowPreviewMouseRightButtonUp;
+        PreviewMouseDown += OnWindowPreviewMouseDownForVolumeEdit;
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -482,14 +483,14 @@ public partial class MainWindow : Window
 
     private void OnEmptyStateClick(object sender, MouseButtonEventArgs e)
     {
-        if (EmptyStateLayer.Visibility != Visibility.Visible) return;
+        if (IsVideoLoading || EmptyStateLayer.Visibility != Visibility.Visible) return;
         ChooseVideo(false);
         e.Handled = true;
     }
 
     private void OnEmptyStateKeyDown(object sender, KeyEventArgs e)
     {
-        if (EmptyStateLayer.Visibility != Visibility.Visible) return;
+        if (IsVideoLoading || EmptyStateLayer.Visibility != Visibility.Visible) return;
         if (e.Key is Key.Enter or Key.Space)
         {
             ChooseVideo(false);
@@ -499,7 +500,8 @@ public partial class MainWindow : Window
 
     private void OnWindowDragOver(object sender, DragEventArgs e)
     {
-        bool canAccept = (EmptyStateLayer.Visibility == Visibility.Visible || AddVideoModalOverlay.Visibility == Visibility.Visible)
+        bool canAccept = !IsVideoLoading
+            && (EmptyStateLayer.Visibility == Visibility.Visible || AddVideoModalOverlay.Visibility == Visibility.Visible)
             && SaveVideoModalOverlay.Visibility != Visibility.Visible;
         if (!canAccept || !e.Data.GetDataPresent(DataFormats.FileDrop))
         {
@@ -516,6 +518,11 @@ public partial class MainWindow : Window
 
     private void OnWindowDrop(object sender, DragEventArgs e)
     {
+        if (IsVideoLoading)
+        {
+            e.Handled = true;
+            return;
+        }
         bool isAdd = AddVideoModalOverlay.Visibility == Visibility.Visible;
         bool isEmpty = EmptyStateLayer.Visibility == Visibility.Visible;
         if ((!isAdd && !isEmpty) || SaveVideoModalOverlay.Visibility == Visibility.Visible) return;
@@ -528,7 +535,7 @@ public partial class MainWindow : Window
 
     public void OpenAddVideoModal()
     {
-        if (_clips.Count == 0 || SaveVideoModalOverlay.Visibility == Visibility.Visible) return;
+        if (IsVideoLoading || _clips.Count == 0 || SaveVideoModalOverlay.Visibility == Visibility.Visible) return;
         if (_isPlaying) SetPreviewPlaying(false);
         _isClosingAddModal = false;
         AddVideoModalOverlay.BeginAnimation(OpacityProperty, null);
@@ -663,11 +670,12 @@ public partial class MainWindow : Window
         ZoomOutButton.IsEnabled = showClip;
         SpeedToggleButton.IsEnabled = showClip;
         if (!showClip) CloseAdjustSpeedModal(animate: false);
-        AddVideoButton.IsEnabled = showClip;
+        AddVideoButton.IsEnabled = showClip && !IsVideoLoading;
         TabAudio.IsEnabled = TabAdjust.IsEnabled = TabFilters.IsEnabled = TabCrop.IsEnabled = showClip;
         UpdateClipSelection();
         if (!showClip) SelectVideoForEmptyTimeline();
         SetValue(HasTimelineClipsPropertyKey, showClip);
+        UpdateVideoLoadingLock();
         UpdateHistoryPill(showClip, animate: _isLoaded);
 
         HideTimestampBubbleImmediate();
@@ -1073,7 +1081,7 @@ public partial class MainWindow : Window
         double clamped = Math.Clamp(e.NewValue, 0.0, 100.0);
         if (AudioVolumeText != null)
         {
-            AudioVolumeText.Text = $"{clamped:0.##}%";
+            AudioVolumeText.Text = $"{Math.Round(clamped):0}%";
         }
         if (_isAnimatingMute || _restoringHistory)
         {

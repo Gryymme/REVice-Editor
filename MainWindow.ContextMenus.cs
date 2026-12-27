@@ -286,7 +286,7 @@ public partial class MainWindow
     {
         var items = new List<ContextMenuEntry>
         {
-            new("Open Another Video", "\uE8E5", true, () => OnOpenVideoClick(OpenVideoButton, new RoutedEventArgs())),
+            new("Open Another Video", "\uE8E5", !IsVideoLoading, () => OnOpenVideoClick(OpenVideoButton, new RoutedEventArgs())),
             MenuSeparator,
             new("Undo Changes", "\uE7A7", CanUndo, () => Undo()),
             new("Redo Changes", "\uE7A6", CanRedo, () => Redo()),
@@ -331,7 +331,7 @@ public partial class MainWindow
             new("Redo Changes", "\uE7A6", CanRedo, () => Redo()),
             MenuSeparator,
             new("Change Video Speed", null, hasClip, OpenAdjustSpeedModal, CustomIcon: CreateSpeedometerMenuIcon()),
-            new("Add a Video to the Right", "\uE710", _clips.Count > 0, OpenAddVideoModal),
+            new("Add a Video to the Right", "\uE710", !IsVideoLoading && _clips.Count > 0, OpenAddVideoModal),
             new("Remove Selected Video", "\uE74D", hasClip, () => OnRemoveVideoClick(RemoveVideoButton, new RoutedEventArgs()))
         };
         OpenContextMenu(ContextMenuKind.Timeline, items, pointerInRoot);

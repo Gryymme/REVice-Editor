@@ -233,7 +233,7 @@ public partial class MainWindow
             _isAnimatingMute = true;
             AudioVolumeSlider.BeginAnimation(RangeBase.ValueProperty, null);
             AudioVolumeSlider.Value = snapshot.AudioVolume;
-            AudioVolumeText.Text = $"{snapshot.AudioVolume:0.##}%";
+            AudioVolumeText.Text = $"{Math.Round(snapshot.AudioVolume):0}%";
             _isAnimatingMute = false;
 
             _selectedAudioChannelIndex = Math.Clamp(snapshot.AudioChannelIndex, 0, 2);

@@ -841,12 +841,70 @@ public partial class MainWindow
 
     private void OnAudioVolumeReadoutClick(object sender, RoutedEventArgs e)
     {
-        AudioVolumeReadoutButton.Visibility = Visibility.Collapsed;
         if (_clips.Count == 0) return;
-        AudioVolumeTextBox.Text = $"{AudioVolumeSlider.Value:0.##}";
+        AudioVolumeReadoutButton.Visibility = Visibility.Collapsed;
+        AudioVolumeTextBox.Text = $"{Math.Round(AudioVolumeSlider.Value):0}";
         AudioVolumeEditHost.Visibility = Visibility.Visible;
         AudioVolumeTextBox.Focus();
         AudioVolumeTextBox.SelectAll();
+    }
+
+    private void OnAudioVolumePreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.Text) || !IsAllAsciiDigits(e.Text))
+        {
+            e.Handled = true;
+            return;
+        }
+        string proposed = ProposedVolumeText(e.Text);
+        if (!TryReadWholeVolume(proposed, out _))
+            e.Handled = true;
+    }
+
+    private void OnAudioVolumeTextBoxPasting(object sender, DataObjectPastingEventArgs e)
+    {
+        if (!e.DataObject.GetDataPresent(DataFormats.Text))
+        {
+            e.CancelCommand();
+            return;
+        }
+        string pasted = e.DataObject.GetData(DataFormats.Text) as string ?? "";
+        if (string.IsNullOrEmpty(pasted) || !IsAllAsciiDigits(pasted) ||
+            !TryReadWholeVolume(ProposedVolumeText(pasted), out _))
+        {
+            e.CancelCommand();
+        }
+    }
+
+    private string ProposedVolumeText(string insert)
+    {
+        string current = AudioVolumeTextBox.Text;
+        int start = AudioVolumeTextBox.SelectionStart;
+        int length = AudioVolumeTextBox.SelectionLength;
+        return current.Remove(start, length).Insert(start, insert);
+    }
+
+    private static bool IsAllAsciiDigits(string text)
+    {
+        foreach (char ch in text)
+            if (ch is < '0' or > '9') return false;
+        return true;
+    }
+
+    private static bool TryReadWholeVolume(string text, out int value)
+    {
+        value = 0;
+        if (string.IsNullOrEmpty(text) || !IsAllAsciiDigits(text)) return false;
+        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value)
+            && value >= 0 && value <= 100;
+    }
+
+    private void OnWindowPreviewMouseDownForVolumeEdit(object sender, MouseButtonEventArgs e)
+    {
+        if (AudioVolumeEditHost.Visibility != Visibility.Visible) return;
+        if (IsInsideElement(e.OriginalSource as DependencyObject, AudioVolumeEditHost)) return;
+        // Commit valid text (or restore previous value) WITHOUT consuming the click, so the clicked control acts normally.
+        CommitAudioVolumeEdit();
     }
 
     private void OnAudioVolumeTextBoxKeyDown(object sender, KeyEventArgs e)
@@ -871,10 +929,15 @@ public partial class MainWindow
         string text = AudioVolumeTextBox.Text;
         AudioVolumeReadoutButton.Visibility = Visibility.Visible;
         AudioVolumeEditHost.Visibility = Visibility.Collapsed;
-        if (TryReadInlineNumber(text, 0, 100, out double volume) && _clips.Count > 0)
+        if (TryReadWholeVolume(text, out int volume) && _clips.Count > 0)
         {
             AudioVolumeSlider.Value = volume;
+            AudioVolumeText.Text = $"{volume}%";
             AudioVolumeCommitted?.Invoke(volume);
+        }
+        else
+        {
+            AudioVolumeText.Text = $"{Math.Round(AudioVolumeSlider.Value):0}%";
         }
     }
 
@@ -917,7 +980,10 @@ public partial class MainWindow
             new Point(EmptyTimelineLayer.ActualWidth / 2.0, EmptyTimelineLayer.ActualHeight / 2.0),
             RootLayout);
 
-        EmptyTimelineLoadingDotsTransform.X = previewCenter.X - timelineCenter.X;
+        double dx = previewCenter.X - timelineCenter.X;
+        EmptyTimelineLoadingDotsTransform.X = dx;
+        if (EmptyTimelinePlaceholderTransform != null)
+            EmptyTimelinePlaceholderTransform.X = dx;
     }
 
     // -------------------------------------------------------------------

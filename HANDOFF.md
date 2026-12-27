@@ -137,7 +137,30 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
-### Latest update (Arrow clip navigation, play-arc speed icon, exact tooltips, joined zoom pill, playback loading indicator)
+### Latest update (Empty timeline alignment, video loading lock, append pause/loader, fixed whole-number Audio volume)
+
+Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Playback.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.History.cs`, `MainWindow.ContextMenus.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Empty timeline text alignment (`MainWindow.xaml`, `MainWindow.MenuAndFrame.cs`):** Added `EmptyTimelinePlaceholderTransform` to `EmptyTimelinePlaceholderText` and updated `AlignTimelineLoadingDots()` to apply the exact same horizontal offset (`previewCenter.X - timelineCenter.X`) so `"Open a video to preview the timeline"` stays horizontally centered with the playback area text across resizes while preserving its vertical position.
+- **Video loading lock (`MainWindow.Playback.cs`, `MainWindow.xaml.cs`, `MainWindow.ContextMenus.cs`):** Added read-only `IsVideoLoading` dependency property and `UpdateVideoLoadingLock()`, active whenever `_candidate != null || _compatiblePreviewJob != null` (first open, replacement, and append). Disables `OpenVideoButton`, `AddVideoButton`, `EmptyStateLayer` click/cursor, drag-and-drop (`OnWindowDragOver`/`OnWindowDrop`), and context-menu entries (`"Open Another Video"`, `"Add a Video to the Right"`). Guards `OnOpenVideoClick`, `OnAddVideoClick`, `OpenAddVideoModal`, `ChooseVideo`, `RequestOpen`, `OnEmptyStateClick`, and `OnEmptyStateKeyDown`. Restores controls appropriate to the current screen on success, failure, or cancellation (`AddVideoButton` stays unavailable when empty), preserving existing clips and edits if a replacement or append fails.
+- **Append pause lock & loader (`MainWindow.Playback.cs`):** When `RequestOpen` starts an append (`append && _clips.Count > 0`), it pauses playback immediately on the current frame (`SetPreviewPlaying(false, capturePosition: true)`), sets `_appendLoading = true`, disables `PlayPauseButton`, blocks `SetPreviewPlaying(true)`, and drives `IsPlaybackLoading = true` so `PlaybackLoadingPill` displays the centered three-dot loader over the visible frame underneath. On completion, failure, or cancellation, the loader hides and playback unlocks while remaining paused for manual resume.
+- **Fixed whole-number Audio volume & inline editor (`MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.History.cs`):**
+  - Locked `AudioVolumeValueHost` to `Width="52" Height="22"` so `AudioMuteButton`, `AudioVolumeSlider`, `AudioVolumeValueHost`, and `AudioChannelGrid` never shift across `0%`, `9%`, `99%`, `100%`, or edit mode.
+  - Formatted volume as whole-number percentages (`{Math.Round(...):0}%`) everywhere (`OnAudioVolumeChanged`, Undo/Redo restore, inline editor open/commit).
+  - Kept the `%` suffix strictly outside `AudioVolumeTextBox`. Enforced whole-number `0–100` validation on typing (`PreviewTextInput`), paste (`DataObject.Pasting`), and commit (`TryReadWholeVolume`), rejecting decimals, signs, spaces, letters, and out-of-range values.
+  - Added non-consuming `PreviewMouseDown` handler (`OnWindowPreviewMouseDownForVolumeEdit`) so clicking anywhere outside `AudioVolumeEditHost` commits a valid value (or restores the previous value if empty/invalid) while letting the clicked control perform its normal action.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` (and dependent `RenderCheck` build) — **0 Warning(s), 0 Error(s)**.
+- **Foreground Windows desktop verification (`RenderCheck.exe` + screenshot inspection):**
+  - Alignment across widths: `760×560` (`diff=0.50`), `1120×760` (`diff=0.50`), `1440×860` (`diff=0.50`).
+  - First-open lock: `IsVideoLoading=True`, `OpenVideoButton`, `AddVideoButton`, and `EmptyStateLayer` disabled; duplicate `RequestOpen` and `OpenAddVideoModal` ignored; controls re-enabled after load.
+  - Failed replacement preserved existing clip 1 and recovered `OpenVideoButton`/`AddVideoButton`.
+  - Append while playing: paused immediately, disabled `PlayPauseButton`/`OpenVideoButton`/`AddVideoButton`, blocked `SetPreviewPlaying(true)`, showed `PlaybackLoadingPill` over the current frame (`append_loading_overlay.png`), hid loader and re-enabled controls on completion while leaving playback paused. Failed append preserved existing 2 clips and recovered controls.
+  - Audio volume: fixed X coordinates verified across `100%`, `99%`, `9%`, `0%`, and edit mode (`audio_edit.png`); fractional `42.6` rounded to `43%`; decimal paste `"12.5"` rejected; `"75"` paste accepted; click-away with `"64"` onto `AudioStereoTab` committed `64%` and selected `Stereo`; empty click-away restored `64%`.
+
+### Previous update (Arrow clip navigation, play-arc speed icon, exact tooltips, joined zoom pill, playback loading indicator)
 
 Files changed: `Themes/Controls.xaml`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Timeline.cs`, `MainWindow.Playback.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
 

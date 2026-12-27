@@ -51,14 +51,47 @@ public partial class MainWindow
 
     public bool IsPlaybackLoading => (bool)GetValue(IsPlaybackLoadingProperty);
 
+    private static readonly DependencyPropertyKey IsVideoLoadingPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(IsVideoLoading), typeof(bool), typeof(MainWindow),
+            new PropertyMetadata(false));
+
+    public static readonly DependencyProperty IsVideoLoadingProperty = IsVideoLoadingPropertyKey.DependencyProperty;
+
+    public bool IsVideoLoading => (bool)GetValue(IsVideoLoadingProperty);
+    private bool _appendLoading;
+
     private void UpdatePlaybackLoadingState()
     {
-        bool waiting = !IsInitialVideoLoading && (_loadingClip != null || _speedPreviewJob != null);
+        bool waiting = !IsInitialVideoLoading && (_loadingClip != null || _speedPreviewJob != null || _appendLoading);
         SetValue(IsPlaybackLoadingPropertyKey, waiting);
+    }
+
+    private void UpdateVideoLoadingLock()
+    {
+        bool loading = _candidate != null || _compatiblePreviewJob != null;
+        bool appending = loading && _appendCandidate;
+        _appendLoading = appending;
+        SetValue(IsVideoLoadingPropertyKey, loading);
+
+        bool hasClips = _clips.Count > 0;
+        if (OpenVideoButton != null)
+            OpenVideoButton.IsEnabled = !loading;
+        if (AddVideoButton != null)
+            AddVideoButton.IsEnabled = !loading && hasClips;
+        if (EmptyStateLayer != null)
+        {
+            EmptyStateLayer.IsEnabled = !loading;
+            EmptyStateLayer.Cursor = loading ? System.Windows.Input.Cursors.Arrow : System.Windows.Input.Cursors.Hand;
+        }
+        if (PlayPauseButton != null)
+            PlayPauseButton.IsEnabled = hasClips && !_adjustDragActive && !appending;
+
+        UpdatePlaybackLoadingState();
     }
 
     private void OnOpenVideoClick(object sender, RoutedEventArgs e)
     {
+        if (IsVideoLoading) return;
         if (_clips.Count > 0)
         {
             OpenOpenConfirmPopup();
@@ -66,10 +99,15 @@ public partial class MainWindow
         }
         ChooseVideo(false);
     }
-    private void OnAddVideoClick(object sender, RoutedEventArgs e) => OpenAddVideoModal();
+    private void OnAddVideoClick(object sender, RoutedEventArgs e)
+    {
+        if (IsVideoLoading) return;
+        OpenAddVideoModal();
+    }
 
     private void ChooseVideo(bool append)
     {
+        if (IsVideoLoading) return;
         if (append && _clips.Count == 0) return;
         string patterns = string.Join(';', SupportedVideoExtensions.Select(extension => $"*{extension}"));
         var picker = new OpenFileDialog
@@ -92,6 +130,7 @@ public partial class MainWindow
 
     private void RequestOpen(string path, bool append)
     {
+        if (IsVideoLoading) return;
         if (!SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
             !Uri.TryCreate(path, UriKind.Absolute, out var originalSource) || !originalSource.IsFile || originalSource.IsUnc)
         {
@@ -100,12 +139,16 @@ public partial class MainWindow
             return;
         }
 
+        bool isAppend = append && _clips.Count > 0;
+        if (isAppend && _isPlaying)
+            SetPreviewPlaying(false, capturePosition: true);
+
         CancelCandidate(replacing: true);
         var item = new TimelineClip(originalSource);
         _candidate = item;
-        _appendCandidate = append && _clips.Count > 0;
+        _appendCandidate = isAppend;
         SetValue(IsInitialVideoLoadingPropertyKey, _clips.Count == 0);
-        UpdatePlaybackLoadingState();
+        UpdateVideoLoadingLock();
         if (_clips.Count == 0)
             Dispatcher.BeginInvoke(AlignTimelineLoadingDots, DispatcherPriority.Loaded);
         StagePreviewClip(item);
@@ -303,6 +346,7 @@ public partial class MainWindow
 
         if (_appendCandidate)
         {
+            _appendCandidate = false;
             ReleaseClip(ref _pendingClip);
             var before = CaptureSnapshot();
             // Add item to _clips BEFORE PushUndoSnapshot so DisposeUnreferencedClips keeps its preview proxy alive!
@@ -310,6 +354,7 @@ public partial class MainWindow
             PushUndoSnapshot(before);
             RebuildTimeline();
             EnsureFrameTimesLoaded(item);
+            UpdateVideoLoadingLock();
             UpdateHistoryPill(_clips.Count > 0, animate: _isLoaded);
             SetPreviewStatus("");
             return;
@@ -337,7 +382,8 @@ public partial class MainWindow
         clip.View.Visibility = Visibility.Visible;
         ApplyStaticPreviewState(isEmpty: false);
         SetValue(IsInitialVideoLoadingPropertyKey, false);
-        UpdatePlaybackLoadingState();
+        _appendCandidate = false;
+        UpdateVideoLoadingLock();
         SeekPreview(0);
         EnsureFrameTimesLoaded(item);
         SetTimelineZoom(MinZoom);
@@ -442,8 +488,12 @@ public partial class MainWindow
         ReleaseClip(ref _pendingClip);
         if (_candidate is { } item) DisposeTimelineClip(item);
         _candidate = null;
-        if (!replacing) SetValue(IsInitialVideoLoadingPropertyKey, false);
-        UpdatePlaybackLoadingState();
+        if (!replacing)
+        {
+            _appendCandidate = false;
+            SetValue(IsInitialVideoLoadingPropertyKey, false);
+        }
+        UpdateVideoLoadingLock();
     }
 
     private void ReleaseCurrentPlayer()
@@ -510,7 +560,7 @@ public partial class MainWindow
 
     private void SetPreviewPlaying(bool playing, bool capturePosition = false)
     {
-        if (playing && _adjustDragActive) return;
+        if (playing && (_adjustDragActive || _appendLoading)) return;
         if (playing && _activeClip == null && _loadingClip == null && _speedPreviewJob == null) return;
         _isPlaying = playing;
         // A subsequent Pause keeps the retained picture until an aspect control is used again.

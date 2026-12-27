@@ -368,7 +368,7 @@ public partial class MainWindow
     {
         if (CancelButton == null || RootLayout == null || CancelConfirmCard == null) return;
         Point pt = CancelButton.TranslatePoint(new Point(CancelButton.ActualWidth, CancelButton.ActualHeight + 6), RootLayout);
-        double cardWidth = CancelConfirmCard.Width > 0 ? CancelConfirmCard.Width : 174;
+        double cardWidth = CancelConfirmCard.Width > 0 ? CancelConfirmCard.Width : 184;
         double left = Math.Max(12, Math.Min(pt.X - cardWidth, RootLayout.ActualWidth - cardWidth - 12));
         Canvas.SetLeft(CancelConfirmCard, left);
         Canvas.SetTop(CancelConfirmCard, pt.Y);
@@ -407,7 +407,7 @@ public partial class MainWindow
     {
         if (OpenVideoButton == null || RootLayout == null || OpenConfirmCard == null) return;
         Point pt = OpenVideoButton.TranslatePoint(new Point(0, OpenVideoButton.ActualHeight + 6), RootLayout);
-        double cardWidth = OpenConfirmCard.Width > 0 ? OpenConfirmCard.Width : 174;
+        double cardWidth = OpenConfirmCard.Width > 0 ? OpenConfirmCard.Width : 184;
         double left = Math.Max(12, Math.Min(pt.X, RootLayout.ActualWidth - cardWidth - 12));
         Canvas.SetLeft(OpenConfirmCard, left);
         Canvas.SetTop(OpenConfirmCard, pt.Y);

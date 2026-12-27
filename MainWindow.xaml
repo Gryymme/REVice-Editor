@@ -1996,7 +1996,7 @@
               MouseLeftButtonDown="OnCancelConfirmBackdropClick">
             <Canvas>
                 <Border x:Name="CancelConfirmCard"
-                        Width="174"
+                        Width="184"
                         CornerRadius="12"
                         Background="{DynamicResource Brush.FloatingPanel}"
                         BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
@@ -2011,7 +2011,7 @@
                         <TextBlock FontSize="12.5"
                                    Foreground="{DynamicResource Brush.TextPrimary}"
                                    TextWrapping="Wrap"
-                                   Margin="5,0,5,12"><Run Text="Are you sure you" /><LineBreak /><Run Text="want to discard your" /><LineBreak /><Run Text="changes?" /></TextBlock>
+                                   Margin="10,0,10,12"><Run Text="Are you sure you" /><LineBreak /><Run Text="want to discard your" /><LineBreak /><Run Text="changes?" /></TextBlock>
                         <Button x:Name="DiscardChangesButton"
                                 Content="Discard Changes"
                                 HorizontalAlignment="Stretch"
@@ -2055,7 +2055,7 @@
               MouseLeftButtonDown="OnOpenConfirmBackdropClick">
             <Canvas>
                 <Border x:Name="OpenConfirmCard"
-                        Width="174"
+                        Width="184"
                         CornerRadius="12"
                         Background="{DynamicResource Brush.FloatingPanel}"
                         BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
@@ -2071,7 +2071,7 @@
                                    FontSize="12.5"
                                    Foreground="{DynamicResource Brush.TextPrimary}"
                                    TextWrapping="Wrap"
-                                   Margin="5,0,5,12" />
+                                   Margin="10,0,10,12" />
                         <Button x:Name="ChooseAnotherVideoButton"
                                 Content="Choose Another Video"
                                 HorizontalAlignment="Stretch"
@@ -2105,6 +2105,129 @@
                     </StackPanel>
                 </Border>
             </Canvas>
+        </Grid>
+
+        <!-- =============================================================== -->
+        <!-- SHARED RIGHT-CLICK CONTEXT MENU OVERLAY                         -->
+        <!-- =============================================================== -->
+        <Grid x:Name="ContextMenuOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="109"
+              Background="Transparent"
+              MouseLeftButtonDown="OnContextMenuBackdropClick"
+              MouseRightButtonDown="OnContextMenuBackdropClick">
+            <Canvas>
+                <Border x:Name="ContextMenuCard"
+                        MinWidth="196"
+                        CornerRadius="12"
+                        Background="{DynamicResource Brush.FloatingPanel}"
+                        BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                        BorderThickness="1"
+                        Padding="6"
+                        RenderTransformOrigin="0.5,0"
+                        MouseLeftButtonDown="OnSaveModalCardClick"
+                        MouseRightButtonDown="OnSaveModalCardClick">
+                    <Border.RenderTransform>
+                        <ScaleTransform x:Name="ContextMenuCardScale" ScaleX="1" ScaleY="1" />
+                    </Border.RenderTransform>
+                    <StackPanel x:Name="ContextMenuItemsPanel" />
+                </Border>
+            </Canvas>
+        </Grid>
+
+        <!-- =============================================================== -->
+        <!-- SET A CUSTOM VALUE MODAL (Adjust / Filters / Crop Transform)    -->
+        <!-- =============================================================== -->
+        <Grid x:Name="CustomValueModalOverlay"
+              Grid.RowSpan="3"
+              Visibility="Collapsed"
+              Panel.ZIndex="106"
+              Background="{DynamicResource Brush.ModalScrim}"
+              MouseLeftButtonDown="OnCustomValueBackdropClick">
+            <Border x:Name="CustomValueModalCard"
+                    Width="380"
+                    CornerRadius="18"
+                    Background="{DynamicResource Brush.FloatingPanel}"
+                    BorderBrush="{DynamicResource Brush.FloatingPanelBorder}"
+                    BorderThickness="1"
+                    Padding="0"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    RenderTransformOrigin="0.5,0.5"
+                    MouseLeftButtonDown="OnSaveModalCardClick">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="CustomValueModalCardScale" ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
+                <Grid>
+                    <StackPanel Margin="28,24,28,24">
+                        <TextBlock Text="Set a Custom Value"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Brush.TextMuted}"
+                                   Margin="0,0,0,3" />
+                        <TextBlock x:Name="CustomValueTitleText"
+                                   Text="EXPOSURE"
+                                   FontSize="22"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource Brush.TextPrimary}"
+                                   Margin="0,0,0,20" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CustomValueLabelText"
+                                       Text="Exposure Value:"
+                                       FontSize="13.5"
+                                       Foreground="{DynamicResource Brush.TextPrimary}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,14,0" />
+                            <TextBox x:Name="CustomValueTextBox"
+                                     Grid.Column="1"
+                                     Height="32"
+                                     Padding="10,5"
+                                     FontSize="13"
+                                     VerticalContentAlignment="Center"
+                                     Background="{DynamicResource Brush.SegmentTrack}"
+                                     Foreground="{DynamicResource Brush.TextPrimary}"
+                                     BorderBrush="{DynamicResource Brush.OpenPillBorder}"
+                                     BorderThickness="1"
+                                     TextChanged="OnCustomValueTextChanged"
+                                     KeyDown="OnCustomValueTextBoxKeyDown"
+                                     AutomationProperties.Name="Custom tool value" />
+                        </Grid>
+                        <TextBlock x:Name="CustomValueErrorText"
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource Brush.CancelBg}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,16"
+                                   Visibility="Collapsed" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                            <Button x:Name="CustomValueCancelButton"
+                                    Style="{StaticResource Button.PillCancel}"
+                                    Content="Cancel"
+                                    Margin="0,0,10,0"
+                                    Click="OnCustomValueCancelClick"
+                                    AutomationProperties.Name="Cancel custom value" />
+                            <Button x:Name="CustomValueSaveButton"
+                                    Style="{StaticResource Button.PillDone}"
+                                    Content="Save"
+                                    Click="OnCustomValueSaveClick"
+                                    AutomationProperties.Name="Save custom value" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Button x:Name="CustomValueCloseButton"
+                            Style="{StaticResource Button.ModalClose}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,14,14,0"
+                            Panel.ZIndex="2"
+                            Click="OnCustomValueCancelClick"
+                            ToolTip="Close"
+                            AutomationProperties.Name="Close" />
+                </Grid>
+            </Border>
         </Grid>
 
         <!-- =============================================================== -->

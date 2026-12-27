@@ -137,6 +137,57 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
+### Latest fix (Video timeline filmstrip right-click & disabled-button CursorHost guard)
+
+Files changed: `MainWindow.ContextMenus.cs` and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Root causes confirmed:
+1. **Filmstrip right-click dropped:** Inside `TimelineHost`, `ClipThumbnails` has `IsHitTestVisible="False"` and **`PlayheadSlider`** (`Panel.ZIndex="3"`, `VerticalAlignment="Stretch"`) covers the entire `FilmstripWell`. Right-clicks therefore hit-tested to `PlayheadSlider` (a sibling `Slider`), not a descendant of `FilmstripWell`. The previous `IsInsideElement(source, FilmstripWell)` check returned `false`, and the `FindAncestor<Slider>(source)` suppression rule silently consumed the event.
+2. **Disabled button right-click leak (caught during foreground OS verification):** When a button is disabled inside a `*CursorHost` border (e.g., `PlayPauseCursorHost`), WPF hit-tests the `Border` instead of the disabled `ButtonBase`, allowing the General menu to open.
+
+Implemented (`MainWindow.ContextMenus.cs`):
+- Hit-test any right-click inside `TimelineHost` against the visible `FilmstripWell` rectangle AND `TimelineScrollViewer` viewport (`[0..ViewportWidth, 0..ViewportHeight]`), while explicitly blocking actual non-tool `ButtonBase` controls and any `*CursorHost` border before timeline/general routing.
+- Added `GetUiParent` helper walking `VisualTreeHelper.GetParent` for visuals and `LogicalTreeHelper.GetParent` for content elements.
+- Resolve the clicked clip and exact source timestamp (`clip.ShownStart + (x - clip.StripLeft) / SourceStripScale(clip)`, clamped to `[0, clip.Duration]`) **before** calling `SelectClip(clip)`, then seek with `SeekPreview(clip.EditedTime(sourceTime))` and pass that preserved `sourceTime` to `ShowTimelineContextMenu` so `Trim Left` and `Trim Right` use the exact clicked position even when selection shifts the filmstrip.
+- Preserved left-click seeking, playhead dragging, trim-handle dragging, toolbar button exclusions, and existing menu animations.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Foreground Windows desktop real OS right-click test (`RenderCheck.exe` via Win32 `SetCursorPos` + `mouse_event`):**
+  - Single clip (`10s`): right-click at ~40% → opened `Timeline` menu, playhead seeked to **`4.00s`**, `Trim Left` set `TrimStart = 4.00s`.
+  - Multi-clip (`2 × 10s`, clip 1 selected): right-click on clip 2 at ~65% → selected **clip 2**, opened `Timeline` menu, playhead seeked to **`16.50s`**, `Trim Right` set `clip2.TrimEnd = 6.50s`.
+  - Zoomed & scrolled (`zoom=2.5`, `offset=1135`, `wellX=1608`, clip 1 selected): right-click visible clip 2 thumbnail → selected **clip 2**, opened `Timeline` menu, playhead seeked to **`13.49s`**.
+  - Toolbar button exclusions: right-clicking `PlayPauseButton` (inside `PlayPauseCursorHost`) and `OpenVideoButton` both opened **no** menu (`isOpen=False, kind=None`).
+
+### Latest update (Warning pop-up inset & context-sensitive right-click menus + Set a Custom Value modal)
+
+Files changed: `MainWindow.ContextMenus.cs` (new), `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.History.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Warning pop-ups (`MainWindow.xaml`, `MainWindow.History.cs`):**
+  - Widened both `CancelConfirmCard` and `OpenConfirmCard` by `10 px` (`Width="184"`), kept `Padding="10,12,10,12"` (`10 px` button side margins unchanged), and set message `Margin="10,0,10,12"` (`20 px` text side margins → exact `10 px` difference on each side, preserving the `142 px` usable text width and 3-line Cancel wrap: `Are you sure you` / `want to discard your` / `changes?`). Existing animations and dismissal preserved.
+- **Shared right-click menu system (`MainWindow.ContextMenus.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`):**
+  - Single reusable `ContextMenuOverlay` (`Panel.ZIndex="109"`) styled like `MainMenuCard`, reusing `AnimateConfirmPopupOpen` / `AnimateConfirmPopupClose` (exact three-dot menu open/close timing and easing) on open, action click, outside click, and `Esc`.
+  - Flips placement horizontally/vertically near edges to remain inside the visible window.
+  - Strict specificity routing: never opens over ordinary `ButtonBase` (including icons/labels), `Slider`, or `ComboBox` controls; excludes Reset buttons and Crop/Rotate group switches; prevents right-click from firing action-only button clicks (`Mirror Video`, `Rotate`); leaves native text-box context menus intact.
+  - **History entry menu:** `Open`, `Open File Location`, `Convert File` (ClipClipGO 3-chevron icon; reuses Releases fallback), `Clear from List` (existing removal animation, keeps file on disk).
+  - **General menu:** `Open Another Video` (reuses `OpenConfirmOverlay` when clips loaded), `Undo Changes`, `Redo Changes`, `Save Video Frame as Photo`.
+  - **Video Timeline menu:** moves scrubber & selects clip under pointer via `StripAt` / `SeekStripPosition` / `SelectClip`, then shows `Trim Left` / `Trim Right` (custom mirrored `|<` and `>|` vector icons), `Zoom-in`, `Zoom-out` (disabled at `MinZoom`), `Undo Changes`, `Redo Changes`, `Change Video Speed`, `Add a Video to the Right`, `Save Video Frame as Photo`, `Remove Selected Video`.
+  - **Adjust, Filters, and Crop tool menus:** selects tool before opening, shows `Set a Custom Value`, `Undo Changes`, `Redo Changes`, `Reset to Default` (single-tool undoable reset; Adjust/Filters project-wide, Crop per clip). Disabled `Set a Custom Value` for `ORIGINAL` filter and Crop action buttons (`Mirror Video`, `Rotate`).
+- **Set a Custom Value modal (`CustomValueModalOverlay` in `MainWindow.xaml` & `MainWindow.ContextMenus.cs`):**
+  - Styled like `AdjustSpeedModalOverlay`/`CustomCropModalOverlay` with small header `"Set a Custom Value"`, bold tool name title (e.g., `"EXPOSURE"`), label (e.g., `"Exposure Value:"` using proper title-casing), numeric `TextBox` prefilled with the tool's default, typed/pasted range validation, `Cancel`/`X`/`Esc` leaving value unchanged, and `Save` committing one undoable change.
+  - For Crop aspect-ratio presets, `Set a Custom Value` opens the existing `Use Custom Values` dialog prefilled with the preset's proportions (e.g. `16` × `9` Ratio for `16:9`).
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Verified (`RenderCheck`, Dark & Light themes, screenshots inspected):**
+  - Warning pop-ups: `CancelConfirmCard = 184.0`, `OpenConfirmCard = 184.0`, measured `button=11.0px, message=21.0px, diff=10.0px`, exact 3-line Cancel wrap confirmed visually.
+  - General menu exact 4 items in order, edge-flip near bottom-right (`left=870, top=559`), `Esc` closing animation dismissal, and zero menus on ordinary buttons (`OpenVideoButton`, `CancelButton`, `DoneButton`, `ThemeToggleButton`, `PlayPauseButton`).
+  - History entry menu exact 4 items in order (file stays on disk).
+  - Timeline menu exact 10 items in order, custom `|<`/`>|` icons inspected in both Dark & Light themes, `Zoom-out` disabled when fully zoomed out.
+  - Adjust/Filters/Crop tool menus exact 4 items in order; `ORIGINAL` filter and `Mirror Video` disable `Set a Custom Value`; `VIVID` enables it; `EXPOSURE` modal prefilled `0` with title `"EXPOSURE"` and label `"Exposure Value:"`, disabled `Save` on `"999"` and `"abc"`, committed `42` with undo entry, and `Reset to Default` reset only Exposure to `0`.
+  - Crop `16:9` prefilled `16` × `9` in `Use Custom Values`.
+
 ### Latest UI update (Cancel & Open Video warning pop-up refinement)
 
 Files changed: `MainWindow.xaml`, `MainWindow.History.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.

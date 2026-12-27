@@ -130,6 +130,8 @@ public partial class MainWindow : Window
         Loaded += OnWindowLoaded;
         SizeChanged += OnLayoutUpdated;
         PreviewKeyDown += OnPreviewKeyDown;
+        PreviewMouseRightButtonDown += OnWindowPreviewMouseRightButtonDown;
+        PreviewMouseRightButtonUp += OnWindowPreviewMouseRightButtonUp;
     }
 
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -299,7 +301,7 @@ public partial class MainWindow : Window
         bool redo = e.Key == Key.Y || (e.Key == Key.Z && shift);
         if (ctrl && !alt && (redo || e.Key == Key.Z))
         {
-            if (ExportProgressModalOverlay.IsVisible || IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (ExportProgressModalOverlay.IsVisible || CustomValueModalOverlay.IsVisible || IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
                 return;
             if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
                 return;
@@ -314,10 +316,11 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
         {
-            if (ExportProgressModalOverlay.IsVisible || IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
+            if (ExportProgressModalOverlay.IsVisible || CustomValueModalOverlay.IsVisible || IsAdjustSpeedModalOpen || SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible || AddVideoModalOverlay.IsVisible)
             {
                 // Keep Space from toggling playback behind modal overlays.
                 var topModal = ExportProgressModalOverlay.IsVisible ? ExportProgressModalOverlay
+                    : CustomValueModalOverlay.IsVisible ? CustomValueModalOverlay
                     : IsAdjustSpeedModalOpen ? AdjustSpeedModalOverlay : SaveFrameModalOverlay.IsVisible ? SaveFrameModalOverlay
                     : CustomCropModalOverlay.IsVisible ? CustomCropModalOverlay
                     : SaveVideoModalOverlay.IsVisible ? SaveVideoModalOverlay : AddVideoModalOverlay;
@@ -340,6 +343,18 @@ public partial class MainWindow : Window
             // While exporting, Esc MUST NOT dismiss the progress pop-up or cancel anything.
             if (ExportProgressModalOverlay.Visibility == Visibility.Visible)
             {
+                e.Handled = true;
+                return;
+            }
+            if (ContextMenuOverlay.Visibility == Visibility.Visible)
+            {
+                CloseContextMenu(animate: true);
+                e.Handled = true;
+                return;
+            }
+            if (CustomValueModalOverlay.Visibility == Visibility.Visible)
+            {
+                CloseCustomValueModal(animate: true);
                 e.Handled = true;
                 return;
             }

@@ -1122,6 +1122,18 @@
         </Style.Triggers>
     </Style>
 
+    <Style x:Key="Control.PlaybackLoadingOverlay" TargetType="Control" BasedOn="{StaticResource Control.LoadingDotsBase}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsPlaybackLoading, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                <Setter Property="Visibility" Value="Visible" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Filter Square Thumbnail RadioButton (white outline in dark mode, black in light mode, smooth fade) -->
     <Style x:Key="RadioButton.FilterSquare" TargetType="RadioButton">
         <Setter Property="Width" Value="62" />
@@ -1509,7 +1521,7 @@
         </Setter>
     </Style>
 
-    <!-- Full circular speedometer icon with clear diagonal needle -->
+    <!-- Playback speed icon: play triangle inside circular ring (solid right arc, 4 separated left arcs) -->
     <Style x:Key="Icon.Speedometer" TargetType="Control">
         <Setter Property="IsHitTestVisible" Value="False" />
         <Setter Property="Focusable" Value="False" />
@@ -1519,19 +1531,21 @@
                 <ControlTemplate TargetType="Control">
                     <Viewbox Stretch="Uniform">
                         <Canvas Width="24" Height="24">
-                            <Ellipse Canvas.Left="2.5" Canvas.Top="2.5" Width="19" Height="19"
-                                     Stroke="{TemplateBinding Foreground}"
-                                     StrokeThickness="2.1" />
-                            <Line X1="12" Y1="5.2" X2="12" Y2="7.0"
-                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                            <Line X1="5.2" Y1="12" X2="7.0" Y2="12"
-                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                            <Line X1="18.8" Y1="12" X2="17.0" Y2="12"
-                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                            <Line X1="12" Y1="12.5" X2="16.8" Y2="7.4"
-                                  Stroke="{TemplateBinding Foreground}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                            <Ellipse Canvas.Left="9.9" Canvas.Top="10.4" Width="4.2" Height="4.2"
-                                     Fill="{TemplateBinding Foreground}" />
+                            <!-- Right solid semicircular arc (12° to 168°) -->
+                            <Path Data="M 13.98,2.71 A 9.5,9.5 0 0 1 13.98,21.29"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="2.1"
+                                  StrokeStartLineCap="Flat"
+                                  StrokeEndLineCap="Flat" />
+                            <!-- Left 4 separated arcs (192°-220.5°, 234.5°-263°, 277°-305.5°, 319.5°-348°) -->
+                            <Path Data="M 10.02,21.29 A 9.5,9.5 0 0 1 5.83,19.22 M 4.27,17.52 A 9.5,9.5 0 0 1 2.57,13.16 M 2.57,10.84 A 9.5,9.5 0 0 1 4.27,6.48 M 5.83,4.78 A 9.5,9.5 0 0 1 10.02,2.71"
+                                  Stroke="{TemplateBinding Foreground}"
+                                  StrokeThickness="2.1"
+                                  StrokeStartLineCap="Flat"
+                                  StrokeEndLineCap="Flat" />
+                            <!-- Centered right-pointing play triangle -->
+                            <Path Data="M 10.2,8.0 L 16.5,12.0 L 10.2,16.0 Z"
+                                  Fill="{TemplateBinding Foreground}" />
                         </Canvas>
                     </Viewbox>
                 </ControlTemplate>

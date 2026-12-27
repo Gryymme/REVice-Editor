@@ -412,6 +412,31 @@
                              VerticalAlignment="Center" />
                 </Grid>
             </Border>
+
+            <!-- Centered three-dot loader shown while waiting for video to load before playback starts/resumes -->
+            <Border x:Name="PlaybackLoadingPill"
+                    Panel.ZIndex="6"
+                    IsHitTestVisible="False"
+                    CornerRadius="12"
+                    Background="#99000000"
+                    Padding="14,12"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPlaybackLoading, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Control x:Name="PlaybackLoadingDots"
+                         Style="{StaticResource Control.PlaybackLoadingOverlay}"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center" />
+            </Border>
             <TextBlock x:Name="AdjustedPreviewNotice" Visibility="Collapsed" IsHitTestVisible="False"
                        HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,3"
                        Background="{DynamicResource Brush.WindowBackground}"
@@ -776,7 +801,7 @@
                                                     Tag="Left"
                                                     Click="OnPreviousFrameClick"
                                                     IsEnabled="False"
-                                                    ToolTip="Previous frame (,)"
+                                                    ToolTip="Previous frame"
                                                     AutomationProperties.Name="Previous frame">
                                                 <Control Style="{StaticResource Icon.ChevronLeft}" Width="12" Height="12" Margin="2,0,0,0" />
                                             </Button>
@@ -788,30 +813,42 @@
                                                     Tag="Right"
                                                     Click="OnNextFrameClick"
                                                     IsEnabled="False"
-                                                    ToolTip="Next frame (.)"
+                                                    ToolTip="Next frame"
                                                     AutomationProperties.Name="Next frame">
                                                 <Control Style="{StaticResource Icon.ChevronRight}" Width="12" Height="12" Margin="0,0,2,0" />
                                             </Button>
                                         </StackPanel>
                                     </Border>
                                 </Border>
-                                <Border x:Name="ZoomOutCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
-                                    <Button x:Name="ZoomOutButton"
-                                            Style="{StaticResource Button.TimelineIcon}"
-                                            Click="OnZoomOutClick"
-                                            ToolTip="Zoom out"
-                                            AutomationProperties.Name="Zoom out">
-                                        <TextBlock Text="&#xE71F;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
-                                    </Button>
-                                </Border>
-                                <Border x:Name="ZoomInCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
-                                    <Button x:Name="ZoomInButton"
-                                            Style="{StaticResource Button.TimelineIcon}"
-                                            Click="OnZoomInClick"
-                                            ToolTip="Zoom in"
-                                            AutomationProperties.Name="Zoom in">
-                                        <TextBlock Text="&#xE8A3;" Style="{StaticResource Text.IconGlyph}" FontSize="12" />
-                                    </Button>
+                                <Border x:Name="ZoomCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
+                                    <Border Background="{DynamicResource Brush.ControlGray}"
+                                            BorderBrush="{DynamicResource Brush.ControlGrayBorder}"
+                                            BorderThickness="1"
+                                            CornerRadius="14"
+                                            Height="28"
+                                            SnapsToDevicePixels="True">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="ZoomOutButton"
+                                                    Style="{StaticResource Button.FrameStepSegment}"
+                                                    Tag="Left"
+                                                    Click="OnZoomOutClick"
+                                                    ToolTip="Zoom out"
+                                                    AutomationProperties.Name="Zoom out">
+                                                <TextBlock Text="&#xE71F;" Style="{StaticResource Text.IconGlyph}" FontSize="12" Margin="2,0,0,0" />
+                                            </Button>
+                                            <Border Width="1"
+                                                    Margin="0,5"
+                                                    Background="{DynamicResource Brush.ControlGrayBorder}" />
+                                            <Button x:Name="ZoomInButton"
+                                                    Style="{StaticResource Button.FrameStepSegment}"
+                                                    Tag="Right"
+                                                    Click="OnZoomInClick"
+                                                    ToolTip="Zoom in"
+                                                    AutomationProperties.Name="Zoom in">
+                                                <TextBlock Text="&#xE8A3;" Style="{StaticResource Text.IconGlyph}" FontSize="12" Margin="0,0,2,0" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Border>
                                 </Border>
                                 <Border x:Name="SpeedCursorHost" Margin="0,0,6,0" Style="{StaticResource Border.DisabledCursorHost}">
                                     <ToggleButton x:Name="SpeedToggleButton"

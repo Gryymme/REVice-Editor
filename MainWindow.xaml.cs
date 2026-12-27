@@ -360,6 +360,25 @@ public partial class MainWindow : Window
             return;
         }
 
+        if ((e.Key is Key.Left or Key.Right) && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (_activeVisiblePanelIndex != 0 || _clips.Count == 0 || _selectedClip == null)
+                return;
+            if (ExportProgressModalOverlay.IsVisible || CustomValueModalOverlay.IsVisible || IsAdjustSpeedModalOpen ||
+                SaveFrameModalOverlay.IsVisible || CustomCropModalOverlay.IsVisible || SaveVideoModalOverlay.IsVisible ||
+                AddVideoModalOverlay.IsVisible || CancelConfirmOverlay.IsVisible || OpenConfirmOverlay.IsVisible ||
+                ContextMenuOverlay.IsVisible || MainMenuPopupOverlay.IsVisible)
+            {
+                return;
+            }
+            if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
+                return;
+
+            e.Handled = true;
+            SelectAdjacentClip(e.Key == Key.Left ? -1 : 1);
+            return;
+        }
+
         if (e.Key == Key.Escape)
         {
             // While exporting, Esc MUST NOT dismiss the progress pop-up or cancel anything.

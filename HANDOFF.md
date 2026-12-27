@@ -137,7 +137,28 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
-### Latest update (Frame stepping, joined controls, context menu dividers, Black Point/Speed icons, light scrubber & empty state)
+### Latest update (Arrow clip navigation, play-arc speed icon, exact tooltips, joined zoom pill, playback loading indicator)
+
+Files changed: `Themes/Controls.xaml`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Timeline.cs`, `MainWindow.Playback.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+Implemented:
+- **Timeline keyboard navigation (`MainWindow.xaml.cs`, `MainWindow.Timeline.cs`):** Added `Key.Left` / `Key.Right` handling on the Video tab (`_activeVisiblePanelIndex == 0`, `ModifierKeys.None`, guarded against text inputs, open menus, and modals) routing to `SelectAdjacentClip(-1 / 1)`. Does not wrap at sequence endpoints, reuses `SelectClip(...)` (updating trim handles), and scrolls the selected clip into view via `EnsureClipVisibleInViewport`. Comma (`,`) and Period (`.`) remain assigned to Previous Frame / Next Frame.
+- **Adjust Playback Speed icon (`Themes/Controls.xaml`):** Redrew `Icon.Speedometer` as a WPF vector matching the reference: centered right-pointing play triangle inside a circular ring with one solid right semicircular arc (`12°–168°`) and four separated left arcs (`192°–220.5°`, `234.5°–263°`, `277°–305.5°`, `319.5°–348°`). Shared by both `SpeedToggleButton` and the Timeline context menu's `Change Video Speed` item.
+- **Exact frame-step tooltips (`MainWindow.xaml`):** Changed `PreviousFrameButton.ToolTip` to `"Previous frame"` and `NextFrameButton.ToolTip` to `"Next frame"` (shortcuts `,` and `.` remain active).
+- **Joined Zoom-out / Zoom-in control (`MainWindow.xaml`):** Combined `ZoomOutButton` (left, `&#xE71F;`) and `ZoomInButton` (right, `&#xE8A3;`) into one joined pill (`ZoomCursorHost`, `Border.DisabledCursorHost`) matching `FrameStepCursorHost`, keeping both halves independently clickable and preserving empty-state normal appearance + `Cursor="No"`. Lower-row button order is `[ ‹ | › ]  [ − | + ]  (speed)  (+)  (trash)` with the scrollbar ending cleanly before the group at `760×560`.
+- **Playback loading indicator (`MainWindow.Playback.cs`, `MainWindow.xaml`, `Themes/Controls.xaml`):** Added read-only `IsPlaybackLoading` dependency property computed via `UpdatePlaybackLoadingState()` as `!IsInitialVideoLoading && (_loadingClip != null || _speedPreviewJob != null)`. Displayed `PlaybackLoadingPill` (rounded translucent dark pill wrapping `PlaybackLoadingDots` reusing `Control.LoadingDotsBase`) centered in `PreviewStage` above `PopulatedPreviewLayer`. Hidden on ordinary pause, on initial open (preventing duplicate loaders), when ready (`OnPreviewClipOpened`), and on failure/cancellation/supersede (`OnPreviewClipFailed`, `ReleaseCurrentPlayer`, `CancelCandidate`, `PrepareSpeedPreviewAsync` finally).
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` (and dependent `RenderCheck` build) — **0 Warning(s), 0 Error(s)**.
+- **Foreground Windows desktop verification (`RenderCheck.exe` via Win32 `mouse_event`/`keybd_event` + screenshot inspection):**
+  - Exact tooltips verified: `"Previous frame"` and `"Next frame"`; `ZoomOutButton` positioned left of `ZoomInButton` inside joined `ZoomCursorHost`.
+  - Empty state at `760×560` (Light & Dark): all 6 cursor hosts (`PlayPause`, `FrameStep`, `Zoom`, `Speed`, `AddVideo`, `RemoveVideo`) show `Cursors.No`, all 8 buttons unclickable with `Opacity = 1.0`, clean scrollbar fit.
+  - Multi-clip navigation (3 clips: `cfr_clip1.mp4`, `cfr_clip2.mp4`, `vfr_clip.mkv`): `Left Arrow` at clip 1 stays on clip 1; `Right Arrow` steps `1 → 2 → 3`; `Right Arrow` at clip 3 stays on clip 3; `Left Arrow` returns to clip 2; `,`/`.` still step by frame without changing clip selection; zoomed `Left Arrow` scrolls clip 1 back into view (`offset=0.0`); `Right Arrow` blocked while Save modal is open.
+  - Joined zoom pill clicks: `Zoom-in` increases `ScrollableWidth > 10`; `Zoom-out` returns to `< 1`.
+  - Playback loading indicator: no double loader during initial open (`IsInitialVideoLoading=True`, `IsPlaybackLoading=False`); ordinary pause shows no loader; real slow FFmpeg speed-preview load (`0.25x` on clip 1) showed `PlaybackLoadingDots` (`isLoading=True, vis=Visible`) and hid it once ready (`isLoading=False, vis=Collapsed`); simulated failed `_loadingClip` showed loader while pending and cleared it immediately on failure.
+  - Visual screenshots inspected: `empty_light_narrow.png`, `empty_dark_narrow.png`, `loaded_light.png`, `loaded_dark.png`, `menu_timeline_dark.png`, and `playback_loading_dots.png` confirm legible play-arc speed icon, joined zoom pill, clean spacing, and properly padded bouncing three-dot pill.
+
+### Previous update (Frame stepping, joined controls, context menu dividers, Black Point/Speed icons, light scrubber & empty state)
 
 Files changed: `MainWindow.FrameStep.cs` (new), `Export/ExportTools.cs`, `Themes/Theme.Light.xaml`, `Themes/Controls.xaml`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Timeline.cs`, `MainWindow.Thumbnails.cs`, `MainWindow.Playback.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.ContextMenus.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
 

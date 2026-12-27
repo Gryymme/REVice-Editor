@@ -43,6 +43,20 @@ public partial class MainWindow
 
     public bool IsInitialVideoLoading => (bool)GetValue(IsInitialVideoLoadingProperty);
 
+    private static readonly DependencyPropertyKey IsPlaybackLoadingPropertyKey =
+        DependencyProperty.RegisterReadOnly(nameof(IsPlaybackLoading), typeof(bool), typeof(MainWindow),
+            new PropertyMetadata(false));
+
+    public static readonly DependencyProperty IsPlaybackLoadingProperty = IsPlaybackLoadingPropertyKey.DependencyProperty;
+
+    public bool IsPlaybackLoading => (bool)GetValue(IsPlaybackLoadingProperty);
+
+    private void UpdatePlaybackLoadingState()
+    {
+        bool waiting = !IsInitialVideoLoading && (_loadingClip != null || _speedPreviewJob != null);
+        SetValue(IsPlaybackLoadingPropertyKey, waiting);
+    }
+
     private void OnOpenVideoClick(object sender, RoutedEventArgs e)
     {
         if (_clips.Count > 0)
@@ -91,6 +105,7 @@ public partial class MainWindow
         _candidate = item;
         _appendCandidate = append && _clips.Count > 0;
         SetValue(IsInitialVideoLoadingPropertyKey, _clips.Count == 0);
+        UpdatePlaybackLoadingState();
         if (_clips.Count == 0)
             Dispatcher.BeginInvoke(AlignTimelineLoadingDots, DispatcherPriority.Loaded);
         StagePreviewClip(item);
@@ -213,6 +228,7 @@ public partial class MainWindow
         PreviewMediaHost.Children.Add(player.View);
         _loadingClip = player;
         _isPlaying = wasPlaying;
+        UpdatePlaybackLoadingState();
         player.Open();
         RefreshFilterTiles();
     }
@@ -269,6 +285,7 @@ public partial class MainWindow
         {
             _loadingClip = null;
             _activeClip = clip;
+            UpdatePlaybackLoadingState();
             if (_playbackItem is { } playingItem) clip.Speed = playingItem.Speed;
             clip.View.Visibility = Visibility.Visible;
             if (_isPlaying) clip.Play();
@@ -320,6 +337,7 @@ public partial class MainWindow
         clip.View.Visibility = Visibility.Visible;
         ApplyStaticPreviewState(isEmpty: false);
         SetValue(IsInitialVideoLoadingPropertyKey, false);
+        UpdatePlaybackLoadingState();
         SeekPreview(0);
         EnsureFrameTimesLoaded(item);
         SetTimelineZoom(MinZoom);
@@ -425,6 +443,7 @@ public partial class MainWindow
         if (_candidate is { } item) DisposeTimelineClip(item);
         _candidate = null;
         if (!replacing) SetValue(IsInitialVideoLoadingPropertyKey, false);
+        UpdatePlaybackLoadingState();
     }
 
     private void ReleaseCurrentPlayer()
@@ -437,6 +456,7 @@ public partial class MainWindow
         ReleaseClip(ref _activeClip);
         _playbackItem = null;
         MenuSaveFrameButton.IsEnabled = false;
+        UpdatePlaybackLoadingState();
     }
 
     private void ReleaseClip(ref PreviewPlayback? slot)
@@ -602,6 +622,7 @@ public partial class MainWindow
     private void OpenTimelinePlayer(TimelineClip item, CompatiblePreview? speedCopy = null)
     {
         _loadingClip = CreatePlayer(item, speedCopy);
+        UpdatePlaybackLoadingState();
         _loadingClip.Open();
     }
 
@@ -610,6 +631,7 @@ public partial class MainWindow
         using var job = new CancellationTokenSource();
         _speedPreviewJob = job;
         _speedPreviewRequest = (speed, channels);
+        UpdatePlaybackLoadingState();
         SetPreviewStatus(PreparingSpeedPreview);
         try
         {
@@ -640,6 +662,7 @@ public partial class MainWindow
         finally
         {
             if (_speedPreviewJob == job) _speedPreviewJob = null;
+            UpdatePlaybackLoadingState();
         }
     }
 

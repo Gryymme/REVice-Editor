@@ -172,6 +172,32 @@ public partial class MainWindow
         AnimateTimelineTransition(from);
     }
 
+    private void SelectAdjacentClip(int direction)
+    {
+        if (_clips.Count == 0 || _selectedClip == null || direction == 0) return;
+        int idx = _clips.IndexOf(_selectedClip);
+        if (idx < 0) return;
+        int targetIdx = idx + (direction < 0 ? -1 : 1);
+        if (targetIdx < 0 || targetIdx >= _clips.Count) return;
+        var target = _clips[targetIdx];
+        SelectClip(target);
+        EnsureClipVisibleInViewport(target);
+    }
+
+    private void EnsureClipVisibleInViewport(TimelineClip clip)
+    {
+        if (TimelineScrollViewer.ScrollableWidth <= 0) return;
+        double pad = HandleWidth + 8;
+        double left = Math.Max(0, clip.StripLeft - pad);
+        double right = clip.StripRight + pad;
+        double viewLeft = TimelineScrollViewer.HorizontalOffset;
+        double viewRight = viewLeft + TimelineScrollViewer.ViewportWidth;
+        if (left < viewLeft)
+            TimelineScrollViewer.ScrollToHorizontalOffset(Math.Clamp(left, 0, TimelineScrollViewer.ScrollableWidth));
+        else if (right > viewRight)
+            TimelineScrollViewer.ScrollToHorizontalOffset(Math.Clamp(right - TimelineScrollViewer.ViewportWidth, 0, TimelineScrollViewer.ScrollableWidth));
+    }
+
     private readonly record struct ClipVisualState(double ShownStart, double ShownEnd, double Before, double After, double TrimStart, double TrimEnd);
 
     private Dictionary<TimelineClip, ClipVisualState> CaptureClipVisuals() =>

@@ -137,7 +137,20 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
-### Latest update (Official REVice Editor branding assets & app icon)
+### Latest update (Replaced REVice Editor branding logo with `image(20261228-143641).webp`)
+
+Files updated: `Assets/Branding/revice-logo.png`, `Assets/Branding/revice-app.ico`, and `HANDOFF.md`. No project code or `.csproj` paths needed changes because both files are already referenced via relative project paths and embedded pack URIs. No installer or shortcut files exist in this project.
+
+Assets regenerated from the newly supplied `1024×1024` artwork (white background removed with smooth color-decontamination alpha matting, trimmed to `514×623`, centered inside a padded `685×685` square canvas preserving exact colors and proportions):
+- `Assets/Branding/revice-logo.png` — `512×512` 32-bit ARGB transparent PNG (`154,611` bytes), embedded as a WPF `<Resource>`.
+- `Assets/Branding/revice-app.ico` — multi-size 32-bit ARGB PNG-compressed Windows `.ico` (`80,776` bytes) with 7 frames: `16×16`, `24×24`, `32×32`, `48×48`, `64×64`, `128×128`, and `256×256`.
+
+Build & verification results:
+- **Clean Release rebuild:** `dotnet build REViceEditor.csproj -c Release --no-restore --no-incremental` — **0 Warning(s), 0 Error(s)**.
+- **ICO & executable icon verification:** Confirmed all 7 frames in `Assets/Branding/revice-app.ico` (`16×16` through `256×256` @ 32bpp). Extracted the embedded Win32 icon from `bin/Release/net8.0-windows/REViceEditor.exe` (`32×32`).
+- **Running app verification (`RenderCheck.exe`):** Confirmed `MainWindow.Icon` loads from `pack://application:,,,/REViceEditor;component/Assets/Branding/revice-app.ico` (`16×16`) and visually inspected `landing_dark_1120.png` and `landing_light_1120.png` showing the updated logo cleanly rendered with no halo in both themes.
+
+### Previous update (Official REVice Editor branding assets & app icon)
 
 Files added/changed: `Assets/Branding/revice-logo.png` (new), `Assets/Branding/revice-app.ico` (new), `REViceEditor.csproj`, `MainWindow.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added. No installer or shortcut files (`.iss`, `.wxs`, `.lnk`, `.appxmanifest`) exist in this project.
 

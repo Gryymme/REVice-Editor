@@ -10,12 +10,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultItemExcludes>$(DefaultItemExcludes);tools/**</DefaultItemExcludes>
     <ApplicationTitle>REVice Editor</ApplicationTitle>
+    <ApplicationIcon>Assets\Branding\revice-app.ico</ApplicationIcon>
     <Version>0.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="Controls\FilterPreview.ps" />
     <Resource Include="Controls\CropPreview.ps" />
+    <!-- Official REVice Editor branding assets -->
+    <Resource Include="Assets\Branding\revice-app.ico" />
+    <Resource Include="Assets\Branding\revice-logo.png" />
     <!-- Offline bundled sample assets for static UI review -->
     <Resource Include="Assets\Samples\*.png" />
     <!-- Bundled Manrope font weights (SIL Open Font License) -->

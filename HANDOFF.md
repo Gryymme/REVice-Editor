@@ -137,7 +137,24 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
-### Latest update (Empty timeline alignment, video loading lock, append pause/loader, fixed whole-number Audio volume)
+### Latest update (Official REVice Editor branding assets & app icon)
+
+Files added/changed: `Assets/Branding/revice-logo.png` (new), `Assets/Branding/revice-app.ico` (new), `REViceEditor.csproj`, `MainWindow.xaml`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added. No installer or shortcut files (`.iss`, `.wxs`, `.lnk`, `.appxmanifest`) exist in this project.
+
+Assets prepared from the supplied `1024×1024` logo (white background removed with smooth color-decontamination alpha matting to eliminate halos on dark mode, trimmed to `514×617`, centered inside a padded `679×679` square canvas preserving exact shape, proportions, and colors):
+- `Assets/Branding/revice-logo.png` — `512×512` 32-bit ARGB transparent PNG (`163,251` bytes), embedded as a WPF `<Resource>`.
+- `Assets/Branding/revice-app.ico` — multi-size 32-bit ARGB PNG-compressed Windows `.ico` (`88,692` bytes) containing 7 frames: `16×16`, `24×24`, `32×32`, `48×48`, `64×64`, `128×128`, and `256×256`.
+
+Implemented using relative project paths / embedded pack URIs (portable across machines):
+- `REViceEditor.csproj`: Added `<ApplicationIcon>Assets\Branding\revice-app.ico</ApplicationIcon>` and embedded both `Assets\Branding\revice-app.ico` and `Assets\Branding\revice-logo.png` as `<Resource>` items.
+- `MainWindow.xaml`: Set `Icon="pack://application:,,,/REViceEditor;component/Assets/Branding/revice-app.ico"` on `<Window>` (covers title bar, taskbar, and Alt+Tab). Replaced the empty landing screen's generic `&#xE714;` camera glyph with `<Image Source="pack://application:,,,/REViceEditor;component/Assets/Branding/revice-logo.png" Width="56" Height="56" ... />`. Left the Video tab icon and History per-entry video media-type glyph untouched.
+
+Build & verification results:
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **ICO & executable icon verification:** Parsed `Assets/Branding/revice-app.ico` confirming all 7 frames (`16×16` through `256×256` @ 32bpp). Extracted the embedded Win32 icon directly from `bin/Release/net8.0-windows/REViceEditor.exe` via `System.Drawing.Icon.ExtractAssociatedIcon` (`32×32`) and visually inspected it.
+- **Window & in-app logo verification (`RenderCheck.exe`):** Confirmed `MainWindow.Icon` loaded from the embedded `revice-app.ico` pack URI (`16×16`). Visually inspected `landing_dark_1120.png`, `landing_light_1120.png`, `landing_dark_760.png`, and `landing_light_760.png` confirming crisp transparency with no halo in both themes.
+
+### Previous update (Empty timeline alignment, video loading lock, append pause/loader, fixed whole-number Audio volume)
 
 Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.Playback.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.History.cs`, `MainWindow.ContextMenus.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
 

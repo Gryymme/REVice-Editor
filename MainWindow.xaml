@@ -6,6 +6,7 @@
         xmlns:controls="clr-namespace:REViceEditor.Controls"
         mc:Ignorable="d"
         Title="REVice Editor"
+        Icon="pack://application:,,,/REViceEditor;component/Assets/Branding/revice-app.ico"
         Width="1120"
         Height="760"
         MinWidth="760"
@@ -394,12 +395,14 @@
                                 </Style.Triggers>
                             </Style>
                         </StackPanel.Style>
-                        <TextBlock Text="&#xE714;"
-                                   FontFamily="{StaticResource Font.Icons}"
-                                   FontSize="30"
-                                   Foreground="{DynamicResource Brush.TextSecondary}"
-                                   HorizontalAlignment="Center"
-                                   Margin="0,0,0,14" />
+                        <Image Source="pack://application:,,,/REViceEditor;component/Assets/Branding/revice-logo.png"
+                               Width="56"
+                               Height="56"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,14"
+                               AutomationProperties.Name="REVice Editor logo" />
                         <TextBlock Text="Open a video to start editing"
                                    Style="{StaticResource Text.EmptyHeadline}"
                                    Margin="0,0,0,6" />

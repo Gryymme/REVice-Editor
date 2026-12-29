@@ -3,9 +3,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation.Peers;
+using System.Windows.Documents;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using REViceEditor.Controls;
+using REViceEditor.Export;
 
 namespace REViceEditor;
 
@@ -13,9 +15,11 @@ public partial class MainWindow
 {
     private const string CannotOpenClip = "Couldn’t open this video. Check the file and codec.";
     private const string MissingCodecMessage = "Couldn’t play this video. Windows is missing a decoder.";
-    private const string CompatibilityFailed = "Couldn’t play this MKV with compatible audio.";
+    private const string CompatibilityFailed = "Couldn’t prepare a playable preview. Check the file and codec.";
     private const string PreparingSpeedPreview = "Preparing speed preview…";
+    private const string PreviewAudioTrackLabel = "Preview audio track ";
     private const int WindowsCodecNotFound = unchecked((int)0xC00D109B);
+    private const int MediaFoundationCodecNotFound = unchecked((int)0xC00D5212);
     private static readonly string[] SupportedVideoExtensions = [".mp4", ".mkv", ".mov"];
 
     private readonly DispatcherTimer _playbackTimer = new() { Interval = TimeSpan.FromMilliseconds(25) };
@@ -31,9 +35,12 @@ public partial class MainWindow
     private CancellationTokenSource? _speedPreviewJob;
     private (double Rate, int Channels) _speedPreviewRequest;
     private readonly LinkedList<TimelineClip> _speedPreviewCache = new();
+    private readonly HashSet<TimelineClip> _previewOwners = [];
     private bool _isPlaying;
     private bool _resumeAfterScrub;
     private bool _updatingPlayheadFromPlayback;
+    private DispatcherTimer? _previewStatusTimer;
+    private enum PreviewPreparation { SelectAudio, Compatibility, ConvertVideo }
 
     private static readonly DependencyPropertyKey IsInitialVideoLoadingPropertyKey =
         DependencyProperty.RegisterReadOnly(nameof(IsInitialVideoLoading), typeof(bool), typeof(MainWindow),
@@ -151,10 +158,15 @@ public partial class MainWindow
         UpdateVideoLoadingLock();
         if (_clips.Count == 0)
             Dispatcher.BeginInvoke(AlignTimelineLoadingDots, DispatcherPriority.Loaded);
-        StagePreviewClip(item);
-        // Prime the left edge without competing with playback preparation for the entire strip.
-        if (_candidate == item)
-            RequestThumbnails(item, [0]);
+        if (CompatiblePreview.IsAvailable && ExportTools.FfprobeAvailable &&
+            Path.GetExtension(path).ToLowerInvariant() is ".mp4" or ".mov")
+        {
+            StartCompatiblePreview(item, PreviewPreparation.SelectAudio);
+        }
+        else
+        {
+            StagePreviewClip(item);
+        }
     }
 
     private void StagePreviewClip(TimelineClip item)
@@ -228,9 +240,8 @@ public partial class MainWindow
                 SwitchPlayerToCopy(item, stereo);
                 return;
             }
-            if (item.Compatibility is { } compat)
+            if (item.Compatibility is { } compat && (item.PreviewAudioTrack?.Channels ?? 2) == 2)
             {
-                // MKV compatibility fallback is already encoded as stereo AAC from the original source.
                 SwitchPlayerToCopy(item, compat);
                 return;
             }
@@ -286,11 +297,14 @@ public partial class MainWindow
 
         var job = new CancellationTokenSource();
         _audioChannelPreviewJob = job;
-        bool isMkv = string.Equals(Path.GetExtension(item.OriginalSource.LocalPath), ".mkv", StringComparison.OrdinalIgnoreCase);
+        var videoCopy = item.Compatibility is { VideoConverted: true } converted ? converted : null;
+        string path = videoCopy?.PlaybackUri.LocalPath ?? item.OriginalSource.LocalPath;
+        bool isMkv = string.Equals(Path.GetExtension(path), ".mkv", StringComparison.OrdinalIgnoreCase);
         CompatiblePreview? prepared = null;
         try
         {
-            prepared = await Task.Run(() => CompatiblePreview.PrepareAsync(item.OriginalSource.LocalPath, job.Token, channels, isMkv), job.Token);
+            prepared = await Task.Run(() => CompatiblePreview.PrepareAsync(path,
+                job.Token, channels, isMkv, videoCopy == null ? item.PreviewAudioTrack : null), job.Token);
             if (_audioChannelPreviewJob != job || !_clips.Contains(item))
             {
                 prepared.Dispose();
@@ -300,6 +314,7 @@ public partial class MainWindow
 
             if (channels == 1) item.MonoPreview = prepared;
             else item.StereoPreview = prepared;
+            _previewOwners.Add(item);
             var installed = prepared;
             prepared = null;
 
@@ -343,6 +358,14 @@ public partial class MainWindow
         item.TrimEnd = item.Duration;
         item.VideoWidth = clip.VideoWidth;
         item.VideoHeight = clip.VideoHeight;
+        if (item.Compatibility is { VideoConverted: true } &&
+            item.PreviewSourceInfo?.Tracks.FirstOrDefault(track => track.Kind == "video") is { } originalVideo)
+        {
+            double sar = ExportTools.Rate(originalVideo.SampleAspectRatio.Replace(':', '/'));
+            int width = (int)Math.Round(originalVideo.Width * (sar > 0 ? sar : 1));
+            (item.VideoWidth, item.VideoHeight) = Math.Abs(originalVideo.Rotation % 180) == 90
+                ? (originalVideo.Height, width) : (width, originalVideo.Height);
+        }
 
         if (_appendCandidate)
         {
@@ -353,7 +376,6 @@ public partial class MainWindow
             _clips.Add(item);
             PushUndoSnapshot(before);
             RebuildTimeline();
-            EnsureFrameTimesLoaded(item);
             UpdateVideoLoadingLock();
             UpdateHistoryPill(_clips.Count > 0, animate: _isLoaded);
             SetPreviewStatus("");
@@ -385,42 +407,43 @@ public partial class MainWindow
         _appendCandidate = false;
         UpdateVideoLoadingLock();
         SeekPreview(0);
-        EnsureFrameTimesLoaded(item);
         SetTimelineZoom(MinZoom);
-        SetPreviewStatus("");
+        if (item.PreviewAudioTrack is { Count: > 1 } track)
+            SetPreviewStatus($"{PreviewAudioTrackLabel}{track.Number} of {track.Count}", transient: true);
+        else
+            SetPreviewStatus("");
     }
 
     private void OnPreviewClipFailed(PreviewPlayback clip)
     {
         if (clip == _pendingClip && _candidate is { } item)
         {
-            var originalSource = clip.OriginalSource;
-            bool missingCodec = clip.DecoderError?.HResult == WindowsCodecNotFound;
-            bool usedFallback = clip.UsesCompatibleAudio;
+            bool missingCodec = clip.DecoderError?.HResult is WindowsCodecNotFound or MediaFoundationCodecNotFound;
+            var copy = clip.ActivePreviewCopy;
             if (clip.DecoderError is { } error)
                 Trace.TraceWarning("Windows preview failed (0x{0:X8}): {1}", error.HResult, error.Message);
             ReleaseClip(ref _pendingClip);
 
-            if (missingCodec && !usedFallback &&
-                string.Equals(Path.GetExtension(originalSource.LocalPath), ".mkv", StringComparison.OrdinalIgnoreCase))
+            if (copy != null)
             {
-                if (CompatiblePreview.IsAvailable)
-                {
-                    var job = new CancellationTokenSource();
-                    _compatiblePreviewJob = job;
-                    SetPreviewStatus("Preparing compatible audio…");
-                    _ = PrepareCompatiblePreviewAsync(item, job);
-                    return;
-                }
-                else
-                {
-                    SetPreviewStatus("Couldn’t play this MKV. Windows needs a decoder or the FFmpeg helper.");
-                }
+                item.Compatibility?.Dispose();
+                item.Compatibility = null;
+                item.PreviewAudioTrack = null;
             }
-            else
+
+            if (copy != null && item.PreviewPreparationWasAudioSelection)
             {
-                SetPreviewStatus(usedFallback ? CompatibilityFailed : missingCodec ? MissingCodecMessage : CannotOpenClip);
+                item.PreviewPreparationWasAudioSelection = false;
+                StagePreviewClip(item);
+                return;
             }
+            if (CompatiblePreview.IsAvailable && copy is not { VideoConverted: true } &&
+                (missingCodec || ExportTools.FfprobeAvailable))
+            {
+                StartCompatiblePreview(item, copy == null ? PreviewPreparation.Compatibility : PreviewPreparation.ConvertVideo);
+                return;
+            }
+            SetPreviewStatus(copy != null ? CompatibilityFailed : missingCodec ? MissingCodecMessage : CannotOpenClip);
             CancelCandidate();
         }
         else if (clip == _activeClip || clip == _loadingClip)
@@ -433,27 +456,83 @@ public partial class MainWindow
         }
     }
 
-    private async Task PrepareCompatiblePreviewAsync(TimelineClip item, CancellationTokenSource job)
+    private void StartCompatiblePreview(TimelineClip item, PreviewPreparation preparation)
+    {
+        var job = new CancellationTokenSource();
+        _compatiblePreviewJob = job;
+        SetPreviewStatus(preparation == PreviewPreparation.SelectAudio ? "Checking preview audio…" : "Checking preview compatibility…");
+        _ = PrepareCompatiblePreviewAsync(item, job, preparation);
+    }
+
+    private async Task PrepareCompatiblePreviewAsync(TimelineClip item, CancellationTokenSource job, PreviewPreparation preparation)
     {
         CompatiblePreview? preview = null;
+        CompatiblePreview.AudioTrack? audioTrack = null;
+        SourceInfo? source = item.PreviewSourceInfo;
+        bool selectAudio = preparation == PreviewPreparation.SelectAudio;
+        bool noUsableVideo = false;
         CancellationToken token = job.Token;
         try
         {
+            string path = item.OriginalSource.LocalPath;
             try
             {
-                preview = await Task.Run(() => CompatiblePreview.PrepareAsync(item.OriginalSource.LocalPath, token), token)
-                    .ConfigureAwait(false);
+                if (source == null && ExportTools.FfprobeAvailable)
+                {
+                    var watch = Stopwatch.StartNew();
+                    source = await Task.Run(() => ExportTools.ProbeAsync(path, token), token).ConfigureAwait(false);
+                    Trace.WriteLine($"Preview probe {Path.GetFileName(path)} {watch.ElapsedMilliseconds} ms");
+                }
+                if (source != null)
+                {
+                    var selection = Stopwatch.StartNew();
+                    audioTrack = CompatiblePreview.FindPreferredAudioTrack(source);
+                    Trace.WriteLine($"Preview audio selection {Path.GetFileName(path)} {selection.Elapsed.TotalMilliseconds:F2} ms");
+                }
+                var video = source?.Tracks.FirstOrDefault(track => track.Kind == "video");
+                var audio = source?.Tracks.FirstOrDefault(track => track.Index == audioTrack?.Index);
+                bool encodeVideo = preparation == PreviewPreparation.ConvertVideo ||
+                    (!selectAudio && video != null && (video.Codec != "h264" ||
+                        video.PixelFormat is not ("yuv420p" or "yuvj420p" or "")));
+
+                if (!selectAudio || audioTrack is { Count: > 1 } && audio?.Codec == "aac")
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (_compatiblePreviewJob == job)
+                            SetPreviewStatus(encodeVideo ? "Preparing compatible video…" : "Preparing compatible audio…");
+                    });
+                    var watch = Stopwatch.StartNew();
+                    preview = await Task.Run(() => CompatiblePreview.PrepareAsync(path, token,
+                        audioChannels: selectAudio || audio is { Codec: "aac", Channels: 2 } ? null : 2,
+                        matroskaOnly: !selectAudio && Path.GetExtension(path).Equals(".mkv", StringComparison.OrdinalIgnoreCase),
+                        audioTrack: audioTrack, encodeVideo: encodeVideo), token)
+                        .ConfigureAwait(false);
+                    Trace.WriteLine($"Preview copy {Path.GetFileName(path)} {watch.ElapsedMilliseconds} ms");
+                }
             }
-            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception)
+            catch (InvalidDataException error) when (source == null)
             {
-                Trace.TraceWarning("Could not prepare compatible audio: {0}", error.Message);
+                noUsableVideo = true;
+                Trace.TraceWarning("Could not inspect preview media: {0}", error.Message);
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or Win32Exception
+                                          or System.Text.Json.JsonException)
+            {
+                Trace.TraceWarning("Could not prepare compatible preview: {0}", error.Message);
             }
 
             await Dispatcher.InvokeAsync(() =>
             {
                 if (_compatiblePreviewJob != job) return;
                 _compatiblePreviewJob = null;
-                if (preview == null)
+                if (noUsableVideo)
+                {
+                    SetPreviewStatus("This file has no usable video track or duration.");
+                    CancelCandidate();
+                    return;
+                }
+                if (preview == null && !selectAudio)
                 {
                     SetPreviewStatus(CompatibilityFailed);
                     CancelCandidate();
@@ -461,6 +540,10 @@ public partial class MainWindow
                 }
 
                 item.Compatibility = preview;
+                if (preview != null) _previewOwners.Add(item);
+                item.PreviewAudioTrack = preview != null ? audioTrack : null;
+                item.PreviewSourceInfo = source;
+                item.PreviewPreparationWasAudioSelection = preview != null && selectAudio;
                 preview = null;
                 StagePreviewClip(item);
             }, DispatcherPriority.Normal).Task.ConfigureAwait(false);
@@ -522,6 +605,7 @@ public partial class MainWindow
 
     private void ClosePreviewPlayback()
     {
+        _previewStatusTimer?.Stop();
         _playbackTimer.Stop();
         StopStripAnimation();
         CancelAudioChannelPreview();
@@ -531,13 +615,40 @@ public partial class MainWindow
         ResetHistory();
     }
 
-    private void SetPreviewStatus(string text)
+    private void SetPreviewStatus(string text, bool transient = false, string? revealPath = null)
     {
-        PreviewStatusText.Text = text;
+        _previewStatusTimer?.Stop();
+        _previewStatusTimer = null;
+        PreviewStatusText.Text = revealPath == null ? text : "";
+        PreviewStatusText.IsHitTestVisible = revealPath != null;
+        if (revealPath != null)
+        {
+            var link = new Hyperlink(new Run("Open File Location"));
+            link.Click += (_, _) =>
+            {
+                try { ClipClipGoLauncher.RevealFile(revealPath); }
+                catch (Exception error) when (error is Win32Exception or IOException or InvalidOperationException)
+                {
+                    SetPreviewStatus("Windows couldn't open the saved file location.");
+                }
+            };
+            PreviewStatusText.Inlines.Add(link);
+            PreviewStatusText.Inlines.Add(new Run($" · {text}"));
+        }
         PreviewStatusText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         UpdateStatusTextBounds();
         if (UIElementAutomationPeer.FromElement(PreviewStatusText) is { } peer)
             peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        if (!transient) return;
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _previewStatusTimer = timer;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_previewStatusTimer == timer) SetPreviewStatus("");
+        };
+        timer.Start();
     }
 
     private void OnPlayPauseClick(object sender, RoutedEventArgs e) => TogglePlayback();
@@ -685,7 +796,8 @@ public partial class MainWindow
         SetPreviewStatus(PreparingSpeedPreview);
         try
         {
-            var copy = await Task.Run(() => CompatiblePreview.PrepareSpeedAsync(item.OriginalSource.LocalPath, speed, channels, job.Token));
+            var copy = await Task.Run(() => CompatiblePreview.PrepareSpeedAsync(item.OriginalSource.LocalPath,
+                speed, channels, job.Token, item.PreviewAudioTrack));
             if (_speedPreviewJob != job)
             {
                 copy.Dispose();

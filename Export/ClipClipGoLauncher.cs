@@ -16,7 +16,7 @@ internal static class ClipClipGoLauncher
     // Optional test seam for automated verification harnesses (null in production).
     internal static Func<string?>? ExecutableResolverOverride { get; set; }
     internal static Action<string>? BrowserOpenerOverride { get; set; }
-    internal static Action<string>? AppLauncherOverride { get; set; }
+    internal static Action<ProcessStartInfo>? AppLauncherOverride { get; set; }
 
     internal static string? FindExecutable()
     {
@@ -39,20 +39,25 @@ internal static class ClipClipGoLauncher
         using var _ = Process.Start(new ProcessStartInfo(ReleasesUrl) { UseShellExecute = true });
     }
 
-    internal static void Launch(string executablePath)
+    internal static void Launch(string executablePath, string? videoPath = null)
     {
-        if (AppLauncherOverride != null)
-        {
-            AppLauncherOverride(executablePath);
-            return;
-        }
         string? workingDir = Path.GetDirectoryName(executablePath);
         var info = new ProcessStartInfo(executablePath)
         {
             UseShellExecute = false,
             WorkingDirectory = string.IsNullOrEmpty(workingDir) ? "" : workingDir
         };
-        using var _ = Process.Start(info);
+        if (videoPath != null)
+        {
+            info.ArgumentList.Add("--convert");
+            info.ArgumentList.Add(Path.GetFullPath(videoPath));
+        }
+        if (AppLauncherOverride != null)
+        {
+            AppLauncherOverride(info);
+            return;
+        }
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("ClipClipGO did not start.");
     }
 
     internal static void RevealFile(string filePath)

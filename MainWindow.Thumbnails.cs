@@ -108,13 +108,15 @@ public partial class MainWindow
     {
         CancellationToken token = job.Token;
         var duration = TimeSpan.FromSeconds(clip.Duration);
+        string path = clip.Compatibility is { VideoConverted: true } copy
+            ? copy.PlaybackUri.LocalPath : clip.OriginalSource.LocalPath;
         try
         {
             await _thumbnailReaderGate.WaitAsync(token);
             try
             {
                 job.CancelAfter(TimeSpan.FromSeconds(30));
-                await Task.Run(() => VideoThumbnailReader.Read(clip.OriginalSource.LocalPath, duration, slots, (slot, image) =>
+                await Task.Run(() => VideoThumbnailReader.Read(path, duration, slots, (slot, image) =>
                 {
                     _ = Dispatcher.InvokeAsync(() =>
                     {
@@ -133,9 +135,6 @@ public partial class MainWindow
             or EntryPointNotFoundException or InvalidCastException or OverflowException)
         {
             Trace.TraceWarning("Timeline thumbnail generation stopped: {0}", error.Message);
-            if (duration == TimeSpan.Zero && !token.IsCancellationRequested)
-                foreach (int slot in slots.Where(slot => clip.Frames[slot] == null))
-                    clip.Attempted.Remove(slot);
         }
         finally
         {
@@ -150,11 +149,15 @@ public partial class MainWindow
 
     private void DisposeTimelineClip(TimelineClip clip)
     {
+        _previewOwners.Remove(clip);
         ClearThumbnails(clip);
         CancelFrameTimesProbe(clip);
         clip.Compatibility?.Dispose();
         clip.StereoPreview?.Dispose();
         clip.MonoPreview?.Dispose();
+        clip.Compatibility = null;
+        clip.StereoPreview = null;
+        clip.MonoPreview = null;
         DisposeSpeedPreview(clip);
     }
 }

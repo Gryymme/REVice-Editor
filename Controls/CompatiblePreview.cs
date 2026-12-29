@@ -4,23 +4,40 @@ using REViceEditor.Export;
 
 namespace REViceEditor.Controls;
 
-/// <summary>Owns a disposable playback copy with AAC audio and the original encoded video.</summary>
+/// <summary>Owns a disposable media file used only for playback.</summary>
 internal sealed class CompatiblePreview : IDisposable
 {
+    internal sealed record AudioTrack(int Index, int Number, int Count, int Channels);
+
     private static readonly string FfmpegPath = Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe");
     private readonly string _path;
 
-    private CompatiblePreview(string path, double sourceRate = 1)
+    private CompatiblePreview(string path, double sourceRate = 1, bool videoConverted = false)
     {
         _path = path;
         SourceRate = sourceRate;
+        VideoConverted = videoConverted;
     }
 
     public static bool IsAvailable => File.Exists(FfmpegPath);
     public Uri PlaybackUri => new(_path);
     public double SourceRate { get; }
+    public bool VideoConverted { get; }
 
-    public static async Task<CompatiblePreview> PrepareSpeedAsync(string original, double rate, int channels, CancellationToken token)
+    public static AudioTrack? FindPreferredAudioTrack(SourceInfo source)
+    {
+        var audio = source.Tracks.Where(track => track.Kind == "audio").ToArray();
+        if (audio.Length == 0) return null;
+
+        var preferred = audio.FirstOrDefault(track => track.IsDefault) ?? audio[0];
+        return new AudioTrack(preferred.Index, Array.IndexOf(audio, preferred) + 1, audio.Length, preferred.Channels);
+    }
+
+    private static string AudioMap(AudioTrack? track, string fallback) =>
+        track is null ? fallback : $"0:{track.Index}";
+
+    public static async Task<CompatiblePreview> PrepareSpeedAsync(string original, double rate, int channels, CancellationToken token,
+        AudioTrack? audioTrack = null)
     {
         string directory = Path.Combine(AppContext.BaseDirectory, "preview-cache");
         Directory.CreateDirectory(directory);
@@ -31,7 +48,7 @@ internal sealed class CompatiblePreview : IDisposable
         {
             var tempo = await ExportTools.AudioTempoFiltersAsync(rate, flushTail: false, token).ConfigureAwait(false);
             await ExportTools.RunAsync("ffmpeg", ["-nostdin", "-v", "error", "-n", "-filter_threads", "2",
-                "-protocol_whitelist", "file", "-i", original, "-map", "0:V:0", "-map", "0:a:0?",
+                "-protocol_whitelist", "file", "-i", original, "-map", "0:V:0", "-map", AudioMap(audioTrack, "0:a:0?"),
                 "-vf", $"settb=AVTB,setpts=PTS/{speed},fps='clip(source_fps*{speed},3,60)',scale=960:540:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p", "-threads:v", "2",
                 "-af", string.Join(',', tempo), "-c:a", "aac", "-ac", $"{channels}", "-b:a", "160k",
@@ -46,59 +63,56 @@ internal sealed class CompatiblePreview : IDisposable
         }
     }
 
-    public static async Task<CompatiblePreview> PrepareAsync(string originalSourcePath, CancellationToken token, int audioChannels = 2, bool matroskaOnly = true)
+    public static async Task<CompatiblePreview> PrepareAsync(string originalSourcePath, CancellationToken token,
+        int? audioChannels = 2, bool matroskaOnly = true, AudioTrack? audioTrack = null, bool encodeVideo = false)
     {
         token.ThrowIfCancellationRequested();
         string directory = Path.Combine(AppContext.BaseDirectory, "preview-cache");
         Directory.CreateDirectory(directory);
-        string ext = matroskaOnly ? ".mkv" : Path.GetExtension(originalSourcePath).ToLowerInvariant() is ".mov" ? ".mov" : ".mp4";
+        string ext = encodeVideo ? ".mp4" : matroskaOnly ? ".mkv" :
+            Path.GetExtension(originalSourcePath).ToLowerInvariant() is ".mov" ? ".mov" : ".mp4";
         string path = Path.Combine(directory, $"{Guid.NewGuid():N}{ext}");
 
-        var startInfo = new ProcessStartInfo(FfmpegPath)
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardError = true
-        };
-        int channels = Math.Clamp(audioChannels, 1, 2);
-        string bitrate = channels == 1 ? "128k" : "192k";
         var arguments = new List<string> { "-nostdin", "-v", "error", "-n", "-protocol_whitelist", "file" };
-        if (matroskaOnly) arguments.AddRange(["-f", "matroska"]);
-        arguments.AddRange(["-i", originalSourcePath, "-map", "0:V:0", "-map", "0:a:0", "-c:v", "copy", "-c:a", "aac", "-ac", $"{channels}", "-b:a", bitrate, path]);
-        foreach (string argument in arguments)
-            startInfo.ArgumentList.Add(argument);
+        if (encodeVideo) arguments.AddRange(["-filter_threads", "2", "-threads", "4"]);
+        arguments.AddRange(["-i", originalSourcePath, "-map", "0:V:0", "-map", AudioMap(audioTrack, "0:a:0?")]);
+        if (encodeVideo)
+        {
+            arguments.AddRange(["-vf",
+                "scale=w='min(iw,1280)':h='min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
+                "-threads:v", "4", "-fps_mode", "passthrough"]);
+        }
+        else
+        {
+            arguments.AddRange(["-c:v", "copy"]);
+        }
+        if (audioChannels is { } requestedChannels)
+        {
+            int channels = Math.Clamp(requestedChannels, 1, 2);
+            string bitrate = channels == 1 ? "128k" : "192k";
+            arguments.AddRange(["-c:a", "aac", "-ac", $"{channels}", "-b:a", bitrate]);
+        }
+        else
+        {
+            arguments.AddRange(["-c:a", "copy"]);
+        }
+        arguments.AddRange(["-map_metadata", "-1", "-map_chapters", "-1"]);
+        arguments.Add(path);
 
-        var preview = new CompatiblePreview(path);
-        bool prepared = false;
+        var preview = new CompatiblePreview(path, videoConverted: encodeVideo);
         try
         {
-            using var process = Process.Start(startInfo) ?? throw new IOException("Could not start FFmpeg.");
-            var errors = process.StandardError.ReadToEndAsync();
-            try
-            {
-                await process.WaitForExitAsync(token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(); }
-                catch (InvalidOperationException) when (process.HasExited) { }
-                await process.WaitForExitAsync().ConfigureAwait(false);
-                await errors.ConfigureAwait(false);
-                throw;
-            }
-
-            string diagnostics = await errors.ConfigureAwait(false);
+            await ExportTools.RunAsync("ffmpeg", arguments, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            if (process.ExitCode != 0 || !File.Exists(path) || new FileInfo(path).Length == 0)
-                throw new InvalidDataException($"FFmpeg exited with code {process.ExitCode}. {diagnostics.Trim()}");
-
-            prepared = true;
+            if (!File.Exists(path) || new FileInfo(path).Length == 0)
+                throw new InvalidDataException("FFmpeg produced no preview media.");
             return preview;
         }
-        finally
+        catch
         {
-            if (!prepared)
-                preview.Dispose();
+            preview.Dispose();
+            throw;
         }
     }
 

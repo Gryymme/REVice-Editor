@@ -2,6 +2,126 @@
 
 REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide adjustments and filters, and persistent History for successful video and photo saves.
 
+## ClipClipGO handoff, playback compatibility, and opening profile
+
+### ClipClipGO
+
+REVice detects ClipClipGO via the existing Windows App Paths and Start menu lookup. Both video handoffs give the process two arguments, `--convert` and one absolute path, using `ProcessStartInfo.ArgumentList`. The three-dot action sends the selected clip's original path even when its player is using a preview copy. It is disabled with an empty timeline. Save Video uses the active export plan and starts the process once the finished file exists and both Save overlays are collapsed. A launch exception leaves the finished file in place and presents **Open File Location** in the editor. If installation detection returns no executable, both entry points use the [ClipClipGO Releases page](https://github.com/Gryymme/Clip-Clip-Go/releases) before any destination picker or export.
+
+The actual three-dot menu started ClipClipGO with the original `2026-11-29 18-45-01.mkv` on its command line. The actual Save Video picker produced `obj/OpeningStudy/ClipClipGO Export.mkv` and launched ClipClipGO with that finished file. The export remained 1920×1080 HEVC with stereo AAC. Its encoded video and audio hashes both matched the original. Canceling the Save destination picker left ClipClipGO closed and the Save dialog open. A local STA check intercepted the process arguments for a two-clip edit and verified selection of the second original path. The same check simulated the missing-installation result for both entry points and intercepted the exact Releases URL with no picker, progress overlay, or export.
+
+The installed ClipClipGO 2.2.0 process received the requested arguments for both real launches. It opened to History, and its File Converter showed an empty input after the original-file handoff. Automatic import by the receiving app was unavailable in this build. The public [v2.2.0 release](https://github.com/Gryymme/Clip-Clip-Go/releases/tag/v2.2.0) was still listed as latest when checked. A ClipClipGO build that consumes this contract is needed to verify automatic import end to end.
+
+A controlled launch failure confirmed that the output already existed and both overlays were collapsed at launch time. The recovery link opened File Explorer in the output location.
+
+### MKV and status diagnosis
+
+`C:\Users\User\Videos\2026-11-29 18-45-01.mkv` is a 50.017 s Matroska file from Lavf61.1.100. It has 1920×1080 HEVC Main, 8-bit 4:2:0 BT.709 at 60 fps, and 48 kHz stereo AAC-LC. Both streams start at zero on a 1/1000 time base. Neither has a default or forced flag. Initial video PTS include 0.000, 0.050, 0.017, and 0.033 s with ordinary B-frame reordering. Audio starts at 0.000 s, then advances through 0.021 and 0.043 s. FFmpeg decoded 2,399,232 samples per channel, with a peak and RMS of negative infinity on each channel. This recording has an audio stream with digital silence.
+
+The baseline Open Video picker reproduced “Couldn’t play this MKV with compatible audio.” The original and the existing HEVC plus re-encoded AAC MKV both failed in WPF with `0xC00D109B`. Media Foundation's thumbnail reader on the source also reported `0xC00D5212`, no suitable transform. Repacking the same HEVC and AAC into an `hvc1` MP4 still failed with `0xC00D109B`. An H.264 MP4 containing the original AAC opened. The failing decoder on this machine is the HEVC video path.
+
+REVice still tries native playback first for this MKV and for ordinary native files. When Windows rejects the input, the helper uses source metadata to choose between adapting audio and preparing a preview MP4 with H.264 and compatible audio. The video fallback scales to at most 1280×720, retains presentation cadence, and needs no new runtime. The exact MKV fallback copies its stereo AAC and uses the playable file for timeline thumbnails. Source geometry, exact source frame timestamps, and export retain their original source basis. Video-only fallback is supported. A bad candidate leaves the active player and edit in place.
+
+The NVIDIA track label stayed up because clearing the status invoked code that reinserted the label whenever that clip was active. Opening now posts it as a four-second notice. Save success uses the same timeout. Progress, blocking errors, and messages with a recovery action stay available until the relevant workflow changes them. A superseded notice's timer cannot clear a newer message. The foreground STA check verified both timed dismissal and a newer blocking status surviving the older deadline.
+
+### Opening measurements
+
+Measured on this Windows PC with SDK 8.0.414 and local FFmpeg/FFprobe 8.0.1 Essentials. Foreground timing uses the production editor assembly in the local `obj/OpeningStudy` STA harness. Stage intervals derived from observed status changes and first visible screen pixels are estimates. Trace instrumentation measures the fixed build's probe, selection, preview preparation, and thumbnail reader separately. The two baseline NVIDIA runs and subsequent runs used the same files with OS caching in effect. They are small samples, so the differences include disk-cache and decoder variability.
+
+| Stage | NVIDIA baseline | NVIDIA fixed | MKV baseline | MKV fixed |
+|---|---:|---:|---:|---:|
+| Source probe and track selection | 0.20–0.37 s combined, estimated | 0.134 s probe, 0.04 ms selection | No separate probe | 0.084–0.422 s probe, 0.63–0.67 ms selection |
+| Media preparation | 5.78–6.33 s stream copy, estimated | 2.79 s stream copy | 0.60–0.66 s audio conversion, estimated | 5.44–5.49 s video fallback |
+| Native decoder open | 1.34–1.48 s after copy, estimated | 1.10 s after copy, estimated | First attempt about 0.31 s, remux retry about 0.46 s | First attempt 0.40–0.48 s, preview open about 0.19 s |
+| Open request to first visible frame | 8.24–9.04 s | 4.29 s in the profile run | No frame, error in 1.39–1.44 s | 6.98–7.19 s |
+| Thumbnail reader work | 0.30–0.44 s speculative work, then 1.38 s to fill strip | 1.35 s for 12 frames, no speculative reader | 0.10–0.11 s speculative decoder failure | 1.03–1.17 s for 12 preview frames |
+
+The source probe now starts on a worker and its metadata can be reused by export when the path, size, and write time match. Thumbnail reads start once the candidate is accepted, and packet enumeration for frame stepping starts on the first step request. The same clip keeps its compatibility copy when seeking or switching timeline positions. Preview ownership is tracked separately from thumbnail eviction so replacement and discarded history can release the files. The NVIDIA remux still requires roughly 3.71 GB of temporary disk space and remains the main opening cost. Low-spec playback and opening performance were not verified.
+
+### Foreground and published-build checks
+
+Both reported files were exercised through Release WPF playback with screen pixels, seeking, and Core Audio session and render endpoint measurements. The NVIDIA source rendered peaks of 0.288066 during play and 0.495437 after a seek. The MKV showed changing picture and a successful seek with zero render output, consistent with the source's measured silence. Audible HEVC fallback was checked separately with a generated tone fixture. A local Core Audio meter verified signal output. Direct listening was unavailable in this session.
+
+| Input | Release with helpers and helper-staged publish | Stock publish on this PC |
+|---|---|---|
+| MP4, MKV and MOV, 8-bit H.264 with AAC (stereo MP4/MKV, mono MOV) | Native. Picture advanced, seek changed visible pixels, output peaks stayed nonzero after seek. | Native picture, seek, and audio passed. |
+| MKV, VP9 with mono Opus, variable frame cadence | Native. Picture and seek passed, peak 0.125560 before and after seeking. | Native picture, seek, and audio passed. |
+| MKV, 8-bit HEVC with stereo AAC tone | H.264 preview fallback. Moving picture and seek passed, peaks 0.090960 and 0.089740. | Missing decoder, previous edit retained. |
+| MP4, AV1 video-only | H.264 preview fallback. Picture and seek passed with zero output as expected. | Native open failed with `0xC00D11B1`. |
+| MOV, 10-bit ProRes with mono PCM | H.264/AAC preview fallback. Picture and seek passed, peaks 0.090926 and 0.089122. | Missing decoder. |
+| MKV, 10-bit H.264 with 5.1 FLAC | H.264 preview and stereo AAC downmix. Picture and seek passed, peaks 0.136846 and 0.136654. | Native open failed with `0xC00D11B1`. |
+| Exact HEVC/AAC MKV | Release preview fallback with visible play and seek. Digitally silent source. | Missing decoder. |
+| Exact NVIDIA H.264 MP4 with two default stereo AAC tracks | Release uses the first track in a stream-copy preview. Visible play and seek passed with nonzero output. | Native picture and seek passed, selected audio remained silent on this PC. |
+
+The corrupt MKV produced an EBML parse error and the editor showed a file/codec error. The audio-only MP4 was rejected in about 58 ms with “This file has no usable video track or duration.” The prior player was retained in both tests. The VFR VP9 clip opened without a packet index. The first frame-step request built the index and advanced to 0.132 s, matching the 0.125 s video PTS relative to the −0.007 s container start.
+
+The PC runs Windows 11 Pro build 26300 with a Ryzen 5 5600 and about 32 GiB RAM. Windows had Web Media, VP9, and AV1 extensions registered, and no HEVC Video Extension was listed. AV1 still needed the fallback for this fixture. HDR transfer or tone mapping was not verified. The 10-bit inputs were SDR and used 8-bit fallback video. Automated in-progress export cancellation and encoder failure were not exercised. The export control flow returns without launching on either outcome.
+
+### Reproduction commands and local logs
+
+```powershell
+dotnet build .\REViceEditor.csproj -c Release
+dotnet run --project .\REViceEditor.csproj -c Release --no-build
+dotnet publish .\REViceEditor.csproj -c Release --no-build --no-restore -o obj/OpeningStudy/publish-native
+
+$mkv = 'C:\Users\User\Videos\2026-11-29 18-45-01.mkv'
+& .\tools\PreviewCompatibility\ffprobe.exe -v error -show_streams -show_format -of json $mkv
+& .\tools\PreviewCompatibility\ffprobe.exe -v error -read_intervals '%+#8' -show_entries packet=stream_index,pts_time,dts_time,duration_time,flags -of compact $mkv
+& .\tools\PreviewCompatibility\ffmpeg.exe -nostdin -hide_banner -i $mkv -map 0:a:0 -af astats -f null NUL
+Get-CimInstance Win32_Process -Filter "Name='clip-clip-go.exe'" | Select-Object ProcessId,CommandLine
+git diff --check
+```
+
+Release and publish passed. The Release build reported zero warnings and errors. The stock publish folder excludes FFmpeg and FFprobe. The staged publish used the identical editor DLL with the two existing helpers copied beside it. The ignored `obj/OpeningStudy` folder contains the test harness and fixtures. Timing logs are `baseline.txt`, `after.txt` (the second baseline run), and `fixed-profile.txt`. Verification results are in `native-control.txt`, `fixed-matrix.txt`, `integration-final.txt`, `launch-failure.txt`, `frame-step.txt`, and the `publish-*.txt` logs. No hardware or system codec changes were made.
+
+## NVIDIA DVR MP4 preview audio on the new Windows PC
+
+The recording below has 1920×1080 H.264 video at about 120 fps and two 48 kHz stereo AAC tracks. Both audio tracks are marked default. Across the full file, audio track 1 (stream `0:1`, MP4 track `0x2`) measured −28.7 dBFS mean and −1.1 dBFS peak. Audio track 2 (stream `0:2`, MP4 track `0x3`) stayed at FFmpeg's 16-bit `volumedetect` floor of −91.0 dBFS.
+
+Baseline REVice opened the exact MP4 through Open Video and advanced the playhead. The Audio tab showed 100% volume and the Mute audio action. Windows reported unmuted REVice sessions at full gain with zero render peak. VLC opened the same source using its default audio selection and rendered the first, audible track (session peak 0.502071 linear). In a local WPF `MediaElement` check, an MP4 remux with the first track as the only default still yielded zero session peak. Keeping only the first track or reversing both default-marked tracks restored output. This isolates native preview's selection of the silent last track on this PC.
+
+With the bundled media helpers present, REVice now probes MP4/MOV inputs for multiple audio tracks. It selects the first default track in stream order, or the first audio track when no track is marked default. When the preferred track is AAC, the existing compatibility cache makes a preview copy with the encoded video and selected AAC stream copied directly. REVice displays `Preview audio track 1 of 2` for this file. Channel and speed preview copies use the same selected source track. Single-track files and unsupported or unsuccessful compatibility preparations use the native path. Export and thumbnails continue to use `TimelineClip.OriginalSource`, and export still has the original track set. The recording was opened read-only. This recording's preview cache copy took about 3.71 GB and had the same AAC payload hash as the first source track.
+
+### Commands run from the project root
+
+```powershell
+dotnet --list-sdks
+Test-Path -LiteralPath 'C:\Users\User\Videos\NVIDIA\Legobatmanlotdk\Legobatmanlotdk 2026.08.13 - 19.39.38.06.DVR.mp4'
+dotnet build .\REViceEditor.csproj -c Release
+dotnet run --project .\REViceEditor.csproj -c Release --no-build
+
+$recording = 'C:\Users\User\Videos\NVIDIA\Legobatmanlotdk\Legobatmanlotdk 2026.08.13 - 19.39.38.06.DVR.mp4'
+& .\tools\PreviewCompatibility\ffprobe.exe -v error -show_streams -show_format -of json $recording
+& .\tools\PreviewCompatibility\ffmpeg.exe -hide_banner -nostdin -i $recording -filter_complex '[0:a:0]volumedetect[a];[0:a:1]volumedetect[b]' -map '[a]' -map '[b]' -f null NUL 2>&1 | Select-String 'volumedetect|Error'
+& .\tools\PreviewCompatibility\ffmpeg.exe -nostdin -v error -n -i $recording -t 30 -map 0:V:0 -map 0:a:0 -map 0:a:1 -c copy -disposition:a:0 default -disposition:a:1 0 .\obj\first-default.mp4
+& .\tools\PreviewCompatibility\ffmpeg.exe -nostdin -v error -n -i $recording -t 30 -map 0:V:0 -map 0:a:0 -c copy .\obj\first-only.mp4
+& .\tools\PreviewCompatibility\ffmpeg.exe -nostdin -v error -n -i $recording -t 30 -map 0:V:0 -map 0:a:1 -map 0:a:0 -c copy -disposition:a default .\obj\reversed-defaults.mp4
+& .\tools\PreviewCompatibility\ffmpeg.exe -nostdin -v error -n -f lavfi -i 'testsrc2=size=640x360:rate=30' -f lavfi -i 'sine=frequency=440:sample_rate=48000' -t 30 -c:v libx264 -pix_fmt yuv420p -c:a aac .\obj\known-good-tone.mp4
+dotnet run --project .\obj\AudioVerification\AudioVerification.csproj -c Release -- .\obj\first-default.mp4 .\obj\first-only.mp4 .\obj\reversed-defaults.mp4 .\obj\known-good-tone.mp4
+
+dotnet build .\REViceEditor.csproj -c Release
+dotnet run --project .\REViceEditor.csproj -c Release --no-build
+Add-Type -Path .\obj\ReviceMeter.cs
+[ReviceMeter]::Measure((Get-Process REViceEditor).Id, 3)
+
+$preview = (Get-ChildItem .\bin\Release\net8.0-windows\preview-cache -Filter *.mp4 | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+& .\tools\PreviewCompatibility\ffprobe.exe -v error -show_entries 'stream=index,codec_name,channels,channel_layout,duration:stream_disposition=default' -of compact $preview
+& .\tools\PreviewCompatibility\ffmpeg.exe -v error -i $recording -map 0:a:0 -c copy -f streamhash -
+& .\tools\PreviewCompatibility\ffmpeg.exe -v error -i $preview -map 0:a:0 -c copy -f streamhash -
+git diff --check
+```
+
+Preflight found SDK `8.0.414` and returned `True` for the recording. Both Release builds passed with zero warnings and zero errors. FFmpeg and FFprobe were the existing 8.0.1 Essentials tools in `tools/PreviewCompatibility/`. The WPF comparison harness, Core Audio meter, VLC diagnostic log, and local clips are under ignored `obj/`.
+
+| Release check | REVice session peak | Windows render endpoint peak in the same sample window |
+|---|---:|---:|
+| Exact recording opened through Open Video and played | 0.342269 | 0.342269 |
+| Seek to 02:00 while playing the recording | 0.175052 | 0.175052 |
+| Append the known-good H.264/AAC tone clip through Add Video, seek into it, and play | 0.125651 | 0.125651 |
+| Seek back into the NVIDIA recording and play | 0.159117 | 0.159117 |
+
+The table reports linear Core Audio render peaks for the REVice process and its Windows output endpoint. Direct listening was unavailable in this session. Export source routing was checked in code. No export was written during this verification.
+
 ## Build and run
 
 Use the project root as the working directory. The project targets `net8.0-windows` and requires Windows with WPF and .NET 8. The verification desktop runs Windows 11 x64 with SDK 8.0.428. The app uses Windows media decoders, which vary by OS and installed codec. The framework-dependent executable needs .NET 8 Desktop Runtime. There are no third-party NuGet packages. `nuget.config` keeps package storage in `.nuget/packages/`. The project embeds Manrope and static sample PNGs and copies the font license into the build output.
@@ -29,7 +149,7 @@ An empty timeline offers Video, Open Video, and the landing click and drop targe
 | `ffmpeg.exe` | Stereo AAC MKV preview fallback, export, fixture generation | 99,264,000 bytes |
 | `ffprobe.exe` | Export metadata, chapters, trims, and packet verification | 99,066,368 bytes |
 
-The local Windows x64 FFmpeg 8.0.1 Essentials tools live under `tools/PreviewCompatibility/` and are ignored by Git. When present there, `REViceEditor.csproj` copies them beside the Debug and Release executable. Native preview and Windows Media Foundation thumbnails can run without the helpers. The MKV compatibility path requires FFmpeg. Save Video requires both executables beside the running editor.
+The local Windows x64 FFmpeg 8.0.1 Essentials tools live under `tools/PreviewCompatibility/` and are ignored by Git. When present there, `REViceEditor.csproj` copies them beside the Debug and Release executable. Native preview and Windows Media Foundation thumbnails can run without the helpers. Compatibility playback requires FFmpeg, and FFprobe provides stream selection and avoids unnecessary retries. Save Video requires both executables beside the running editor.
 
 ```powershell
 dotnet publish REViceEditor.csproj -c Release --no-build --no-restore -o obj/HandoffPublish
@@ -59,7 +179,7 @@ Publish explicitly excludes the two executables. To enable Save in a deployed fo
 - Each clip keeps `TrimStart` and `TrimEnd` in source seconds. Edited playback and export use retained ranges in order. Display layout is a separate coordinate system. The selected strip expands to full source with source-time handles, while unselected strips show retained footage. Selection animates over 160 ms. Handle space and visual gaps add no time.
 - The selected strip dims excluded footage within its own eight-DIP clip. The grips use the same outer radius and their outline ends at the grips' inside edges. Full-range grips and outline are gray. A saved trim makes them yellow. Adjacent strips have a nominal ten-DIP seam in the panel color. An unselected outer strip reaches its timeline edge. A trim drag shows source time above the grip. The playhead bubble shows sequence time.
 - The 25 ms playback timer projects the active player's source clock onto the edit. The app opens one active player at a time and can stage a paused candidate. Playback advances through retained ranges and stops at the edited end. Play there restarts at the first retained in-point. Space toggles once per key press and respects text input and the Save dialog. A decoder switch can introduce a short preview gap.
-- The native playback path was tested with H.264/AAC-LC and video-only H.264 in all three containers. For an MKV missing-decoder error, the app can remux its first video track and encode the first audio track as stereo AAC into `preview-cache/` beside the executable. The clip owns the copy and disposes it when released. `TimelineClip.OriginalSource` and `PreviewPlayback.OriginalSource` still identify the chosen file. Only the preview player reads the compatibility URI. Thumbnails and export read the original.
+- Native playback is tried first unless a multi-audio MP4/MOV needs explicit AAC selection. When Windows cannot decode the file, the helper can remux video with compatible AAC or prepare an H.264 MP4 in `preview-cache/`. The clip owns the disposable copy. Source paths and export remain based on the original. Video-converted clips use the playable file for filmstrip thumbnails.
 - Background thumbnails use a bounded 16-clip cache with up to 16 samples per clip and reuse cached frames during pan, zoom, and trim. The compatible playback path uses 12 tiles for a full single strip. Extraction runs independently of audio preparation. A missing frame leaves a neutral tile.
 
 ## Save, approval, and preservation

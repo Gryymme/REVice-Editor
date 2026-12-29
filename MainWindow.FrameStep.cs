@@ -21,7 +21,6 @@ public partial class MainWindow
         clip.FrameTimesJob = null;
         clip.FrameTimesTask = null;
         job?.Cancel();
-        job?.Dispose();
     }
 
     private Task<double[]?> EnsureFrameTimesLoaded(TimelineClip clip)
@@ -59,15 +58,14 @@ public partial class MainWindow
                         clip.FrameTimesFailed = true;
                     UpdateFrameStepButtons();
                 });
-                job.Dispose();
                 return times.Length > 0 ? times : null;
             }
             catch (OperationCanceledException) when (job.IsCancellationRequested)
             {
-                job.Dispose();
                 return null;
             }
-            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or
+                                          System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
             {
                 Trace.TraceWarning("Could not probe video frame timestamps for {0}: {1}", path, error.Message);
                 await Dispatcher.InvokeAsync(() =>
@@ -78,9 +76,9 @@ public partial class MainWindow
                     clip.FrameTimesFailed = true;
                     UpdateFrameStepButtons();
                 });
-                job.Dispose();
                 return null;
             }
+            finally { job.Dispose(); }
         }
 
         var task = LoadAsync();

@@ -133,8 +133,7 @@ public partial class MainWindow
         foreach (var clip in _speedPreviewCache.Where(clip => !live.Contains(clip)).ToArray())
             DisposeSpeedPreview(clip);
 
-        // Dispose any clip cached in _thumbnailCache that is no longer referenced anywhere.
-        var toDispose = _thumbnailCache.Where(c => !live.Contains(c)).ToArray();
+        var toDispose = _thumbnailCache.Concat(_previewOwners).Distinct().Where(c => !live.Contains(c)).ToArray();
         foreach (var clip in toDispose)
             DisposeTimelineClip(clip);
     }

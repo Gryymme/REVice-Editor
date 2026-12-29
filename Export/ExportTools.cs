@@ -11,6 +11,7 @@ internal sealed record TrackInfo(int Index, string Kind, string Codec, string Si
     string PixelFormat, string Transfer, double Rotation, string Language, string Title, string SampleAspectRatio = "1:1")
 {
     public double FramesPerSecond => ExportTools.Rate(Rate);
+    public bool IsDefault { get; init; }
 }
 
 internal readonly record struct Packet(int Track, double Time, long Size, bool Key, string Hash);
@@ -264,7 +265,11 @@ internal static class ExportTools
                 flags, (int)Parse(Read(stream, "width")), (int)Parse(Read(stream, "height")), rate,
                 (int)Parse(Read(stream, "sample_rate")), (int)Parse(Read(stream, "channels")), Read(stream, "channel_layout"),
                 bitrate > 0 ? bitrate : Parse(tagBitrate), Read(stream, "pix_fmt"), Read(stream, "color_transfer"),
-                rotation, language, title, Read(stream, "sample_aspect_ratio"));
+                rotation, language, title, Read(stream, "sample_aspect_ratio"))
+            {
+                IsDefault = stream.TryGetProperty("disposition", out var trackDisposition) &&
+                    Read(trackDisposition, "default") == "1"
+            };
         }).ToArray();
         double duration = Parse(Read(format, "duration"));
         if (duration <= 0 || !tracks.Any(track => track.Kind == "video"))

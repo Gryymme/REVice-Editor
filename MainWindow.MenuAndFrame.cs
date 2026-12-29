@@ -1095,6 +1095,7 @@ public partial class MainWindow
         if (MenuUndoButton != null) MenuUndoButton.IsEnabled = CanUndo;
         if (MenuRedoButton != null) MenuRedoButton.IsEnabled = CanRedo;
         MenuSaveFrameButton.IsEnabled = CanCaptureVideoFrame;
+        MenuConvertClipClipGoButton.IsEnabled = _selectedClip != null;
 
         var mode = (Application.Current as App)?.CurrentAppearance ?? AppearancePreference.System;
         if (AppearanceSystemCheck != null) AppearanceSystemCheck.Visibility = mode == AppearancePreference.System ? Visibility.Visible : Visibility.Collapsed;
@@ -1193,6 +1194,7 @@ public partial class MainWindow
     {
         e.Handled = true;
         CloseMainMenu(animate: false);
+        if (_selectedClip is not { } selected) return;
 
         string? exePath = ClipClipGoLauncher.FindExecutable();
         if (exePath == null)
@@ -1210,8 +1212,7 @@ public partial class MainWindow
 
         try
         {
-            // Direct launch only (no project export or file path passed yet).
-            ClipClipGoLauncher.Launch(exePath);
+            ClipClipGoLauncher.Launch(exePath, selected.OriginalSource.LocalPath);
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
         {

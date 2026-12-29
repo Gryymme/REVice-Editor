@@ -37,6 +37,9 @@ public partial class MainWindow
         public double StripWidth { get; set; }
         public double StripRight => StripLeft + StripWidth;
         public CompatiblePreview? Compatibility { get; set; }
+        public CompatiblePreview.AudioTrack? PreviewAudioTrack { get; set; }
+        public SourceInfo? PreviewSourceInfo { get; set; }
+        public bool PreviewPreparationWasAudioSelection { get; set; }
         public CompatiblePreview? StereoPreview { get; set; }
         public CompatiblePreview? MonoPreview { get; set; }
         public CompatiblePreview? SpeedPreview { get; set; }

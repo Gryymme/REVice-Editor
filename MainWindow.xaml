@@ -1913,6 +1913,7 @@
                             </Grid>
                         </Button>
                         <Button x:Name="MenuConvertClipClipGoButton"
+                                IsEnabled="False"
                                 Style="{StaticResource Button.MenuRow}"
                                 Click="OnMenuConvertClipClipGoClick"
                                 AutomationProperties.Name="Convert Video Using ClipClipGo">

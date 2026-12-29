@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -61,7 +62,8 @@ public partial class MainWindow
         string adjustFilter = AdjustmentFilters.Build(AdjustValues);
         string look = SelectedFilter;
         double intensity = CommittedFilterIntensity;
-        var inputs = _clips.Select(clip => (clip.OriginalSource.LocalPath, clip.TrimStart, clip.TrimEnd, clip.Duration, clip.Crop, clip.Speed)).ToArray();
+        var inputs = _clips.Select(clip => (clip.OriginalSource.LocalPath, clip.TrimStart, clip.TrimEnd, clip.Duration,
+            clip.Crop, clip.Speed, clip.PreviewSourceInfo)).ToArray();
         var cuts = new List<SourceCut>();
         try
         {
@@ -71,7 +73,14 @@ public partial class MainWindow
                 var file = new FileInfo(input.LocalPath);
                 var key = (file.FullName, file.Length, file.LastWriteTimeUtc.Ticks);
                 if (!_exportMetadata.TryGetValue(key, out var source))
-                    _exportMetadata[key] = source = await Task.Run(() => ExportTools.ProbeAsync(file.FullName, job.Token), job.Token);
+                {
+                    source = input.PreviewSourceInfo is { } inspected &&
+                        (inspected.Path, inspected.Bytes, inspected.LastWriteTicks) == key
+                        ? inspected
+                        : await Task.Run(() => ExportTools.ProbeAsync(file.FullName, job.Token), job.Token);
+                    if (_exportMetadata.Count >= 32) _exportMetadata.Clear();
+                    _exportMetadata[key] = source;
+                }
                 bool whole = input.TrimStart == 0 && input.TrimEnd == input.Duration;
                 double end = input.TrimEnd == input.Duration ? source.Duration : input.TrimEnd;
                 if (end <= input.TrimStart) throw new InvalidDataException("A trim is outside the original source duration.");
@@ -296,23 +305,23 @@ public partial class MainWindow
         if (!saved) return;
 
         // Close both the progress pop-up (already hidden in finally) and Save Video dialog on any successful export.
-        CloseSaveModal();
+        CloseSaveModal(animate: !launchClipClipGo);
 
         if (!launchClipClipGo)
         {
-            SetPreviewStatus("Video saved.");
+            SetPreviewStatus("Video saved.", transient: true);
             return;
         }
 
-        // Launch ClipClipGO after both pop-ups close (2.2.0 ignores a positional path arg; opens to History).
         try
         {
-            ClipClipGoLauncher.Launch(clipClipGoExePath!);
-            SetPreviewStatus("Video saved and ClipClipGO opened.");
+            ClipClipGoLauncher.Launch(clipClipGoExePath!, destination);
+            SetPreviewStatus("Video saved and ClipClipGO opened.", transient: true);
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
         {
-            SetPreviewStatus($"Video saved, but ClipClipGO could not be launched: {error.Message}");
+            Trace.TraceWarning("ClipClipGO launch failed: {0}", error.Message);
+            SetPreviewStatus("Video saved. ClipClipGO couldn't open.", revealPath: destination);
         }
     }
 

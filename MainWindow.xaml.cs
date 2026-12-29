@@ -1666,7 +1666,7 @@ public partial class MainWindow : Window
     {
         if (_candidate != null)
         {
-            SetPreviewStatus("Wait for the video to finish opening before saving.");
+            SetPreviewStatus("Wait for the video to finish opening before saving.", transient: true);
             return;
         }
         if (_isPlaying) SetPreviewPlaying(false);

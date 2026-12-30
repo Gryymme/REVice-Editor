@@ -60,7 +60,8 @@ public partial class MainWindow
     // -------------------------------------------------------------------
     public CropToolGroup ActiveCropGroup { get; private set; } = CropToolGroup.Transform;
     public string SelectedCropTransform { get; private set; } = "";
-    private CropState CurrentCrop => _playbackItem?.Crop ?? CropState.Default;
+    private object? CropSource => (object?)_photo ?? _playbackItem;
+    private CropState CurrentCrop => _photo != null ? _photoCrop : _playbackItem?.Crop ?? CropState.Default;
     public string SelectedCropPreset => CurrentCrop.Preset;
     public Dictionary<string, double> CropTransformValues => new(StringComparer.Ordinal)
     {
@@ -107,8 +108,8 @@ public partial class MainWindow
     private string? _hoveredGroupSwitchLabel;
     private bool _suppressCropRulerCallback;
     private bool _syncingCropControls;
-    private TimelineClip? _cropUiClip;
-    private TimelineClip? _customCropClip;
+    private object? _cropUiSource;
+    private object? _customCropSource;
     private Thumb? _cropDragThumb;
     private bool _cropRulerDragging;
     private bool _showCropPlaybackFrame;
@@ -167,11 +168,11 @@ public partial class MainWindow
             CropTransformButtonsRow.Children.Add(btn);
         }
 
-        // Separate Mirror Video and Rotate (90° CCW) actions before the divider
+        // Separate mirror and rotate (90° CCW) actions before the divider.
         CropTransformButtonsRow.Children.Add(CreateCropActionButton(
             name: "CropMirrorVideoButton",
-            label: "Mirror Video",
-            hoverLabel: "MIRROR VIDEO",
+            label: "Mirror",
+            hoverLabel: "MIRROR",
             icon: CreateMirrorIcon(),
             margin: new Thickness(12, 0, 0, 0),
             onClick: () =>
@@ -900,7 +901,7 @@ public partial class MainWindow
         PopulatedPreviewLayer.HorizontalAlignment = horizontal;
         PopulatedPreviewLayer.VerticalAlignment = vertical;
         if (ShowCropCanvas && !showRetainedFrame) crop = crop with { Region = CropRegion.Full };
-        if (_activeClip == null || !crop.IsEdited)
+        if (!HasPreviewMedia || !crop.IsEdited)
         {
             PreviewMediaHost.Effect = null;
             _displayCrop = null;
@@ -934,8 +935,8 @@ public partial class MainWindow
 
     private void SyncCropClip()
     {
-        if (_cropUiClip == _playbackItem) return;
-        _cropUiClip = _playbackItem;
+        if (_cropUiSource == CropSource) return;
+        _cropUiSource = CropSource;
         CancelCropGestures();
         CloseCustomCropModal(animate: false);
         SyncCropControls();
@@ -955,30 +956,36 @@ public partial class MainWindow
         finally { _syncingCropControls = false; }
     }
 
-    private bool CanEditCrop => _activeClip != null && _playbackItem != null;
+    private bool CanEditCrop => HasPreviewMedia && CropSource != null;
 
     private void ChangeClipOrientation(bool rotate)
     {
-        if (_selectedClip is not { } clip || _restoringHistory) return;
+        if (_restoringHistory || _photo == null && _selectedClip == null) return;
         CancelCropGestures();
-        var crop = clip.Crop;
+        var selected = _selectedClip;
+        var crop = _photo != null ? _photoCrop : selected!.Crop;
         // The mirror is on the displayed horizontal axis. Compose a turn in that same space.
         var edited = rotate
             ? crop with { QuarterTurns = (crop.QuarterTurns + (crop.Mirrored ? 3 : 1)) % 4 }
             : crop with { Mirrored = !crop.Mirrored };
-        if (clip == _playbackItem)
+        if (_photo != null || selected == _playbackItem)
             CommitCrop(edited);
         else
         {
             RecordCurrentStateForUndo();
-            clip.Crop = edited;
+            selected!.Crop = edited;
         }
     }
 
     private void ResetTimelineCrops()
     {
-        if (!HasTimelineClips || _restoringHistory) return;
+        if ((!HasTimelineClips && _photo == null) || _restoringHistory) return;
         CancelCropGestures();
+        if (_photo != null)
+        {
+            CommitCrop(CropState.Default);
+            return;
+        }
         if (_clips.All(clip => clip.Crop == CropState.Default)) return;
 
         RecordCurrentStateForUndo();
@@ -990,10 +997,11 @@ public partial class MainWindow
 
     private void CommitCrop(CropState crop, bool syncControls = true)
     {
-        if (!CanEditCrop || _playbackItem is not { } clip || clip.Crop == crop) return;
+        if (!CanEditCrop || CurrentCrop == crop) return;
         if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
         RecordCurrentStateForUndo();
-        clip.Crop = crop;
+        if (_photo != null) _photoCrop = crop;
+        else _playbackItem!.Crop = crop;
         if (syncControls) SyncCropControls();
         if (!_cropRulerDragging) RefreshAdjustedPreview();
     }
@@ -1037,12 +1045,12 @@ public partial class MainWindow
         CropRulerSlider.CancelDrag();
     }
 
-    private double SourceCropAspect => _playbackItem is { VideoWidth: > 0, VideoHeight: > 0 } clip
-        ? (double)clip.VideoWidth / clip.VideoHeight : 1;
+    private (int Width, int Height) SourceCropSize => _photo is { } photo
+        ? (photo.Width, photo.Height) : (_playbackItem?.VideoWidth ?? 0, _playbackItem?.VideoHeight ?? 0);
+    private double SourceCropAspect => SourceCropSize is (> 0, > 0) size ? (double)size.Width / size.Height : 1;
     private double DisplayCropAspect => CurrentCrop.InDisplayAxes(SourceCropAspect) ?? 1;
-    private (int Width, int Height) DisplayCropSize => _playbackItem is { } clip
-        ? CurrentCrop.SwapsAxes ? (clip.VideoHeight, clip.VideoWidth) : (clip.VideoWidth, clip.VideoHeight)
-        : (0, 0);
+    private (int Width, int Height) DisplayCropSize => CurrentCrop.SwapsAxes
+        ? (SourceCropSize.Height, SourceCropSize.Width) : SourceCropSize;
 
     private void OnCropPresetChecked(object sender, RoutedEventArgs e)
     {
@@ -1166,7 +1174,7 @@ public partial class MainWindow
 
     private void OnCropHandleDragDelta(object sender, DragDeltaEventArgs e)
     {
-        if (_activeCropDragHandle is not { } handle || _playbackItem == null) return;
+        if (_activeCropDragHandle is not { } handle || !CanEditCrop) return;
         Vector delta = CropPointer() - _cropDragStartPoint;
         var (width, height) = DisplayCropSize;
         _liveCropRegion = _cropDragStartRect.Drag(handle, delta.X, delta.Y, CurrentCrop.InDisplayAxes(CurrentCrop.Ratio) / DisplayCropAspect,
@@ -1201,7 +1209,7 @@ public partial class MainWindow
         if (!CanEditCrop || IsCustomCropModalOpen) return;
         if (_isPlaying) SetPreviewPlaying(false, capturePosition: true);
         _isClosingCustomCropModal = false;
-        _customCropClip = _playbackItem;
+        _customCropSource = CropSource;
 
         int unitIdx = Array.FindIndex(CustomCropUnits, u => string.Equals(u, CustomCropUnit, StringComparison.OrdinalIgnoreCase));
         CustomCropUnitsCombo.SelectedIndex = unitIdx >= 0 ? unitIdx : 0;
@@ -1227,7 +1235,7 @@ public partial class MainWindow
     public void CloseCustomCropModal(bool animate = true, bool canceled = true)
     {
         if (_isClosingCustomCropModal || CustomCropModalOverlay.Visibility != Visibility.Visible) return;
-        _customCropClip = null;
+        _customCropSource = null;
         if (canceled) CustomCropValuesCanceled?.Invoke();
 
         if (!animate)
@@ -1278,7 +1286,7 @@ public partial class MainWindow
     private void OnCustomCropSaveClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
-        if (_customCropClip == null || _customCropClip != _playbackItem || !TryReadCustomCrop(out var rect, out double ratio)) return;
+        if (_customCropSource == null || _customCropSource != CropSource || !TryReadCustomCrop(out var rect, out double ratio)) return;
         string unit = PendingCustomCropUnit;
         string width = CustomCropWidthTextBox.Text.Trim();
         string height = CustomCropHeightTextBox.Text.Trim();
@@ -1336,8 +1344,8 @@ public partial class MainWindow
         CustomCropSaveButton.IsEnabled = TryReadCustomCrop(out _, out _);
         CustomCropUnitHint.Text = PendingCustomCropUnit switch
         {
-            "Pixels" when _playbackItem != null => $"Enter whole numbers up to {DisplayCropSize.Width} × {DisplayCropSize.Height}.",
-            "Inches" or "Centimeters" => "These values set proportions. Video has no assumed pixel density.",
+            "Pixels" when CanEditCrop => $"Enter whole numbers up to {DisplayCropSize.Width} × {DisplayCropSize.Height}.",
+            "Inches" or "Centimeters" => "These values set the proportions of the crop.",
             _ => "Width and height set the proportions of the crop."
         };
     }

@@ -16,11 +16,11 @@ namespace REViceEditor;
 public partial class MainWindow
 {
     private readonly List<Image> _filterTileImages = [];
-    private sealed record FilterTileRequest(TimelineClip Clip, double Seconds, string Adjustments, CropState Crop);
+    private sealed record FilterTileRequest(object Source, double Seconds, string Adjustments, CropState Crop);
     private CancellationTokenSource? _filterTileJob;
     private FilterTileRequest? _wantedFilterTiles;
     private FilterTileRequest? _completedFilterTiles;
-    private (TimelineClip Clip, double Seconds, string Adjustments)? _filterTilePosition;
+    private (object Source, double Seconds, string Adjustments)? _filterTilePosition;
     private bool _showingFilterSampleTiles;
     private FilterPreviewEffect? _filterPreviewEffect;
     private (string Name, double Strength) _displayFilter;
@@ -42,7 +42,7 @@ public partial class MainWindow
     {
         double intensity = _filterIntensityDrag && _liveVideoRulerValue is { } live ? live : CommittedFilterIntensity;
         double strength = FilterLooks.Strength(intensity);
-        if (_activeClip == null || strength == 0 || FilterLooks.Find(SelectedFilter) is not { } look)
+        if (!HasPreviewMedia || strength == 0 || FilterLooks.Find(SelectedFilter) is not { } look)
         {
             if (PreviewFilterHost.Effect != null) PreviewFilterHost.Effect = null;
             return;
@@ -188,14 +188,15 @@ public partial class MainWindow
             SetFilterThumbnailsLoading(_activeClip != null || _loadingClip != null);
             return;
         }
-        if (_activeVisiblePanelIndex != 3 || _activeClip == null || _playbackItem is not { } clip)
+        if (_activeVisiblePanelIndex != 3 || !HasPreviewMedia || CropSource is not { } source)
         {
             SetFilterThumbnailsLoading(_activeVisiblePanelIndex == 3 && _loadingClip != null);
             return;
         }
 
         string adjustments = AdjustmentFilters.Build(AdjustValues);
-        var position = new FilterTileRequest(clip, AdjustedSourceTime(clip), adjustments, clip.Crop);
+        double seconds = _photo == null && _playbackItem is { } clip ? AdjustedSourceTime(clip) : 0;
+        var position = new FilterTileRequest(source, seconds, adjustments, CurrentCrop);
         if (_wantedFilterTiles != position)
         {
             InvalidateFilterTiles();
@@ -205,9 +206,11 @@ public partial class MainWindow
         if (ReferenceEquals(_completedFilterTiles, request)) return;
 
         SetFilterThumbnailsLoading(true);
-        if (_filterTileJob != null || adjustments.Length > 0 &&
-            (_displayedAdjustment is not { Playing: false } displayed || displayed.Clip != clip ||
-             displayed.Seconds != request.Seconds || displayed.Filter != adjustments)) return;
+        if (_filterTileJob != null) return;
+        if (adjustments.Length > 0 && (_photo != null
+            ? ExportTools.FfmpegAvailable && _shownPhotoGrade != adjustments
+            : _displayedAdjustment is not { Playing: false } displayed || displayed.Clip != source ||
+              displayed.Seconds != request.Seconds || displayed.Filter != adjustments)) return;
 
         var job = new CancellationTokenSource();
         _filterTileJob = job;
@@ -219,7 +222,7 @@ public partial class MainWindow
         // Render the visible video surface below the live look. A square VisualBrush captures
         // the actual decoder image without moving the playhead or reopening the source.
         var source = PreviewMediaHost;
-        if (_activeClip == null || source.ActualWidth < 1 || source.ActualHeight < 1) return null;
+        if (!HasPreviewMedia || source.ActualWidth < 1 || source.ActualHeight < 1) return null;
         Rect bounds = CropOutputBounds(CurrentCrop);
         double side = Math.Min(bounds.Width, bounds.Height);
         int size = ExportTools.FilterTileSize;
@@ -290,7 +293,7 @@ public partial class MainWindow
                     _completedFilterTiles = request;
                     if (tiles != null)
                     {
-                        _filterTilePosition = (request.Clip, request.Seconds, request.Adjustments);
+                        _filterTilePosition = (request.Source, request.Seconds, request.Adjustments);
                         for (int i = 0; i < tiles.Length; i++) _filterTileImages[i].Source = tiles[i];
                     }
                     SetFilterThumbnailsLoading(false);

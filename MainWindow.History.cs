@@ -4,6 +4,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
+using REViceEditor.Controls;
+using REViceEditor.Export;
 
 namespace REViceEditor;
 
@@ -17,6 +19,8 @@ public partial class MainWindow
 
     private sealed record EditorSnapshot(
         ClipState[] Clips,
+        PhotoDocument? Photo,
+        CropState PhotoCrop,
         int SelectedIndex,
         double AudioVolume,
         bool IsAudioMuted,
@@ -38,7 +42,8 @@ public partial class MainWindow
     public bool CanUndo => _undoStack.Count > 0;
     public bool CanRedo => _redoStack.Count > 0;
     public bool IsHistoryPillShown => _historyPillVisible;
-    public bool HasUnsavedEdits => _clips.Count > 0 && _cleanSnapshot != null && !SnapshotsEqual(CaptureSnapshot(), _cleanSnapshot);
+    public bool HasUnsavedEdits => (_clips.Count > 0 || _photo != null) && _cleanSnapshot != null &&
+        !SnapshotsEqual(CaptureSnapshot(), _cleanSnapshot);
 
     private EditorSnapshot CaptureSnapshot()
     {
@@ -46,6 +51,8 @@ public partial class MainWindow
         int selectedIndex = _selectedClip == null ? -1 : _clips.IndexOf(_selectedClip);
         return new EditorSnapshot(
             clips,
+            _photo,
+            _photoCrop,
             selectedIndex,
             Math.Clamp(AudioVolume, 0.0, 100.0),
             _isMuted,
@@ -59,7 +66,7 @@ public partial class MainWindow
 
     private static bool SnapshotsEqual(EditorSnapshot a, EditorSnapshot b)
     {
-        if (a.Clips.Length != b.Clips.Length ||
+        if (a.Clips.Length != b.Clips.Length || a.Photo != b.Photo || a.PhotoCrop != b.PhotoCrop ||
             a.SelectedIndex != b.SelectedIndex && a.Clips.Length == 0 ||
             Math.Abs(a.AudioVolume - b.AudioVolume) > 0.001 ||
             a.IsAudioMuted != b.IsAudioMuted ||
@@ -115,7 +122,7 @@ public partial class MainWindow
         _redoStack.Clear();
         _trimDragPendingSnapshot = null;
         _volumeDragPendingSnapshot = null;
-        _cleanSnapshot = _clips.Count > 0 ? CaptureSnapshot() : null;
+        _cleanSnapshot = _clips.Count > 0 || _photo != null ? CaptureSnapshot() : null;
         DisposeUnreferencedClips();
         UpdateHistoryButtons();
     }
@@ -182,6 +189,27 @@ public partial class MainWindow
             CancelCropGestures();
             CloseAdjustSpeedModal(animate: false);
             CancelAudioVolumeEdit();
+            if (snapshot.Photo != null || current.Photo != null)
+            {
+                AdjustRulerSlider.CancelDrag();
+                FilterIntensitySlider.CancelDrag();
+                CloseCustomCropModal(animate: false);
+                RestorePictureEdits(snapshot);
+                if (snapshot.Photo is not { } photo)
+                {
+                    ClearPhotoDocument();
+                    ApplyStaticPreviewState(isEmpty: true);
+                }
+                else
+                {
+                    if (_photo != photo) PresentPhoto(photo, snapshot.PhotoCrop);
+                    _photoCrop = snapshot.PhotoCrop;
+                    SyncCropControls();
+                    RefreshAdjustedPreview();
+                }
+                SetPreviewStatus("");
+                return;
+            }
             if (OnlyFiltersChanged(snapshot, current))
             {
                 AdjustRulerSlider.CancelDrag();
@@ -244,33 +272,7 @@ public partial class MainWindow
             }
             UpdateAudioChannelIndicator(animate: false);
 
-            // Restore Adjust values and selection.
-            _suppressSliderCallback = true;
-            AdjustValues = new(snapshot.AdjustValues);
-            SelectedAdjust = snapshot.SelectedAdjust;
-            foreach (var child in AdjustButtonsRow.Children.OfType<RadioButton>())
-                child.IsChecked = string.Equals(child.Tag as string, SelectedAdjust, StringComparison.Ordinal);
-            if (string.IsNullOrEmpty(SelectedAdjust))
-            {
-                SelectedAdjustLabel.BeginAnimation(OpacityProperty, null);
-                AdjustRulerSlider.BeginAnimation(OpacityProperty, null);
-                SelectedAdjustLabel.Opacity = 0;
-                AdjustRulerSlider.Opacity = 0;
-                AdjustRulerSlider.IsHitTestVisible = false;
-            }
-            else
-            {
-                SelectedAdjustLabel.Text = SelectedAdjust;
-                SyncAdjustRuler();
-                SelectedAdjustLabel.Opacity = 1;
-                AdjustRulerSlider.Opacity = 1;
-                AdjustRulerSlider.IsHitTestVisible = true;
-            }
-
-            // Restore Filters.
-            RestoreFilters(snapshot);
-
-            _suppressSliderCallback = false;
+            RestorePictureEdits(snapshot);
             SyncCropControls();
 
             if (_clips.Count == 0)
@@ -318,6 +320,33 @@ public partial class MainWindow
         }
     }
 
+    private void RestorePictureEdits(EditorSnapshot snapshot)
+    {
+        _suppressSliderCallback = true;
+        AdjustValues = new(snapshot.AdjustValues);
+        SelectedAdjust = snapshot.SelectedAdjust;
+        foreach (var child in AdjustButtonsRow.Children.OfType<RadioButton>())
+            child.IsChecked = string.Equals(child.Tag as string, SelectedAdjust, StringComparison.Ordinal);
+        if (string.IsNullOrEmpty(SelectedAdjust))
+        {
+            SelectedAdjustLabel.BeginAnimation(OpacityProperty, null);
+            AdjustRulerSlider.BeginAnimation(OpacityProperty, null);
+            SelectedAdjustLabel.Opacity = 0;
+            AdjustRulerSlider.Opacity = 0;
+            AdjustRulerSlider.IsHitTestVisible = false;
+        }
+        else
+        {
+            SelectedAdjustLabel.Text = SelectedAdjust;
+            SyncAdjustRuler();
+            SelectedAdjustLabel.Opacity = 1;
+            AdjustRulerSlider.Opacity = 1;
+            AdjustRulerSlider.IsHitTestVisible = true;
+        }
+        RestoreFilters(snapshot);
+        _suppressSliderCallback = false;
+    }
+
     private static bool OnlyFiltersChanged(EditorSnapshot target, EditorSnapshot current) =>
         target.SelectedIndex == current.SelectedIndex &&
         target.SelectedAdjust == current.SelectedAdjust &&
@@ -336,11 +365,12 @@ public partial class MainWindow
 
     private void OnCancelProjectClick(object sender, RoutedEventArgs e)
     {
-        if (_clips.Count > 0) OpenCancelConfirmPopup();
+        if (_clips.Count > 0 || IsImageMode) OpenCancelConfirmPopup();
     }
 
     private bool _isClosingCancelConfirm;
     private bool _isClosingOpenConfirm;
+    private string? _droppedReplacementPath;
 
     public void OpenCancelConfirmPopup()
     {
@@ -382,9 +412,15 @@ public partial class MainWindow
         ClearTimeline();
     }
 
-    public void OpenOpenConfirmPopup()
+    public void OpenOpenConfirmPopup() => ShowOpenConfirmPopup(null);
+
+    private void ShowOpenConfirmPopup(string? droppedPath)
     {
         CloseCancelConfirmPopup(animate: false);
+        _droppedReplacementPath = droppedPath;
+        string label = droppedPath == null ? "Choose Another File" : "Open Dropped File";
+        ChooseAnotherVideoButton.Content = label;
+        System.Windows.Automation.AutomationProperties.SetName(ChooseAnotherVideoButton, label);
         _isClosingOpenConfirm = false;
         PositionOpenConfirmPopup();
         AnimateConfirmPopupOpen(OpenConfirmOverlay, OpenConfirmCard, OpenConfirmCardScale);
@@ -393,6 +429,7 @@ public partial class MainWindow
 
     public void CloseOpenConfirmPopup(bool animate = true)
     {
+        _droppedReplacementPath = null;
         if (_isClosingOpenConfirm || OpenConfirmOverlay.Visibility != Visibility.Visible) return;
         AnimateConfirmPopupClose(OpenConfirmOverlay, OpenConfirmCard, OpenConfirmCardScale, animate,
             () => _isClosingOpenConfirm = true, () => _isClosingOpenConfirm = false);
@@ -417,8 +454,11 @@ public partial class MainWindow
     private void OnChooseAnotherVideoClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        if (_isClosingOpenConfirm) return;
+        string? droppedPath = _droppedReplacementPath;
         CloseOpenConfirmPopup(animate: false);
-        ChooseVideo(false);
+        if (droppedPath != null) RequestOpen(droppedPath, append: false);
+        else ChooseVideo(false);
     }
 
     private static void AnimateConfirmPopupOpen(Grid overlay, Border card, ScaleTransform scale)
@@ -475,6 +515,18 @@ public partial class MainWindow
     {
         bool canceledInitialLoad = IsInitialVideoLoading;
         CancelCandidate();
+        if (IsImageMode && _clips.Count == 0)
+        {
+            CancelCropGestures();
+            if (_photo != null) PushUndoSnapshot(CaptureSnapshot());
+            ClearPhotoDocument();
+            ResetProjectAdjustments();
+            ResetProjectFilters();
+            ApplyStaticPreviewState(isEmpty: true);
+            RefreshAdjustedPreview();
+            SetPreviewStatus("");
+            return;
+        }
         if (_clips.Count == 0)
         {
             if (canceledInitialLoad) SetPreviewStatus("");

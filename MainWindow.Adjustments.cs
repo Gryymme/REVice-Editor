@@ -139,7 +139,7 @@ public partial class MainWindow
 
     private void ResetAdjustEdits()
     {
-        if (!HasTimelineClips || _restoringHistory) return;
+        if ((!HasTimelineClips && _photo == null) || _restoringHistory) return;
         AdjustRulerSlider.CancelDrag();
         if (AdjustValues.Values.All(value => value == 0)) return;
 
@@ -155,6 +155,11 @@ public partial class MainWindow
         UpdateFilterPreviewEffect();
         SyncCropClip();
         UpdateCropPreviewEffect();
+        if (_photo is { } photo)
+        {
+            RefreshPhotoAdjustment(photo);
+            return;
+        }
         if (_playbackItem is not { } clip || _activeClip == null)
         {
             ClearAdjustedPreview();

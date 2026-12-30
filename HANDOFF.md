@@ -1,6 +1,49 @@
 # REVice Editor handoff
 
-REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide adjustments and filters, and persistent History for successful video and photo saves.
+REVice Editor is a native C# and WPF editor for trimming, previewing, and exporting local video clips and for editing one still image at a time. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide video adjustments and filters, and persistent History for successful video and photo saves.
+
+## Quick photo editing
+
+The existing Antigravity Empty, Image, and Video layout now opens and edits real images. The picker and drop both enter `RequestOpen`. Supported video extensions continue into the video loader. Other local files go to the Windows image decoder. Replacing an active edit uses the existing confirmation and only commits after the candidate can be previewed. Drop a replacement onto the preview. **Add Video** still takes video files. In image mode, the preview shares the existing Adjust, Filters, Crop, rulers, handles, and undo/redo. Playback, timeline and audio controls are unavailable, and **Save Video Frame as Photo** is disabled.
+
+`PhotoDocument` decodes the first image through WPF/WIC, applies orientation, and limits the preview to 1280 pixels on its longest edge. **Save Image** defaults to `<name>_edited`. An unchanged save makes a byte-for-byte copy. An edited save reopens the full-resolution source and refuses to overwrite an existing file. The name and format are shown before the destination picker. If editing would flatten animation or pages, the save dialog explains that the PNG will contain only the edited first image. A saved-photo History entry is added after the new file is finalized.
+
+Crop, rotation and mirror can save through WIC alone. Tonal adjustments and rendering a look, straighten, or perspective reuse the existing FFmpeg helper and effect definitions. An alpha branch applies the same geometry to transparency. This introduced no package or runtime dependency. JPEG uses quality 98, TIFF uses ZIP compression, and RGB ICC profiles are retained where the WIC encoder supports them. Edited JPEG/TIFF metadata is written selectively and the orientation and dimensions are set for the new pixels. Arbitrary EXIF, XMP, vendor fields and non-RGB profiles were not verified. The effects renderer uses 8 bits per color channel. The save dialog calls this out when a detected high-precision input uses those effects.
+
+| Fixture | Opened on this Windows PC | Edited output checked |
+|---|---|---|
+| JPEG, including EXIF orientation 6 and a 6000 × 4000 source | Yes | JPEG. The large fixture used a 1280 × 853 preview and saved a 3000 × 4800 crop and turn from the source. |
+| Transparent PNG | Yes | PNG. The retained crop kept full and partial transparency. Exposure changed the color with a pixel-identical alpha channel. |
+| Opaque BMP and single-page TIFF | Yes | BMP and TIFF, respectively. |
+| Animated GIF, APNG, animated WebP, multi-page TIFF | Yes, first frame or page | PNG with the flattening notice. Confirmed the GIF notice appeared before the native destination picker. |
+| Still WebP and AVIF | Yes, with the Windows codecs on this PC | PNG with the format-change notice. |
+| HEIC | The installed decoder returned a 1 × 1 placeholder for a 480 × 320 image. REVice rejects it with an image codec error. | No. |
+| RAW and JPEG XR | Unverified. There was no fixture for either format. | Unverified. |
+| Corrupt PNG | Rejected with a file or codec error. The active photo and its edits remained. | No. |
+
+Unchanged saves were byte-identical for every readable fixture in the table, including animated and multi-page files. The oriented JPEG preview displayed upright. Both the harness JPEG and the JPEG saved from the desktop carried orientation 1, accurate EXIF width and height, and the fixture's original camera make/model, date, copyright and exact ICC data. Edited PNG and TIFF also carried the exact fixture ICC data. The test PC had the Windows WebP, HEIF, AV1 and Raw Image extensions. Codec results depend on the installed decoders.
+
+### ClipClipGO handoff
+
+**Convert File Using ClipClipGo** passes `--convert` and one absolute path. This is the current image's original path or the selected video clip's original path. The install lookup and missing-app Releases fallback are shared with the existing integration. Missing-app behavior was not rerun in this pass. No timeline export or image save is performed by this menu command.
+
+The installed ClipClipGO **2.2.1** originally opened Converter but rejected the JPEG because its launch importer accepted only video. The sibling Clip-Clip-Go project now accepts the Converter's supported still-image formats through `--convert` and retains MP4, MKV, WebM and MOV support. REVice still sends `--convert` and the original path as two arguments.
+
+Built both apps in Release and verified the handoff on Windows without manual desktop control. A WPF harness invoked REVice's actual **Convert File Using ClipClipGo** menu handler, using its executable lookup override to point at an isolated ClipClipGO Release build. The real child process received the exact original path, including spaces and Unicode, for both `Photo café 日本語.JPEG` and `Vidéo テスト clip.mp4`. Both opened on Converter with a rendered thumbnail, the exact source path, suitable output formats, and **Convert file** enabled. Neither opened REVice's Save dialog or started a conversion, and both source files remained byte-identical. The installed ClipClipGO copy was left in place. Test commands and logs are documented in the sibling project's `docs/HANDOFF.md`.
+
+### Release verification
+
+```powershell
+dotnet build .\REViceEditor.csproj -c Release
+dotnet build .\obj\PhotoVerification\Checks.csproj -c Release -o .\obj\PhotoVerification\verify-bin
+Copy-Item .\bin\Release\net8.0-windows\REViceEditor.dll .\obj\PhotoVerification\verify-bin\REViceEditor.dll -Force
+dotnet .\obj\PhotoVerification\verify-bin\Checks.dll
+$env:REVICE_PHOTO_WINDOW_CHECK = '1'
+dotnet .\obj\PhotoVerification\verify-bin\Checks.dll
+Remove-Item Env:\REVICE_PHOTO_WINDOW_CHECK
+```
+
+Release built with .NET SDK 8.0.414, zero warnings and zero errors. Desktop verification used `obj/PhotoVerification/desktop/REViceEditor.exe`, an isolated Release copy with the existing media helpers. The native picker opened the Unicode JPEG. Dragging Exposure updated the preview, Undo and Redo restored their respective states, Noir updated the picture, and the crop handle moved. Saving the resulting square JPEG recorded a photo in History. Escape canceled a replacement and kept the open photo. The local WPF harness also exercised a routed drop, a failed replacement, undoing discard back to the photo, image-to-video playback and seeking, a video trim, and video-to-image replacement. The codec harness saved all 14 Adjust settings individually and saved a combined Adjust, filter, straighten, both perspectives, rotation, mirror and crop. This pass did not rerun video export or measure audio output. Fixtures, saves and `window-tests.txt`, `codec-tests.txt`, and `metadata-tests.txt` are under ignored `obj/PhotoVerification/`.
 
 ## Cancel, empty timeline, and Explorer Open with
 
@@ -282,7 +325,36 @@ For an export made manually, set `$output` to its path. The full export opens th
 
 ## Results and recent changes
 
-### Latest update (Replaced REVice Editor branding logo with `image(20261228-143641).webp`)
+### Earlier update (Empty, image, and video mode UI + Codex bindings)
+
+Files added/changed: `MainWindow.EditorMode.cs` (new), `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.ContextMenus.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.Playback.cs`, `MainWindow.History.cs`, `MainWindow.Export.cs`, and `HANDOFF.md`. No new NuGet packages or third-party dependencies were added.
+
+#### Mode bindings and command hooks for Codex (`MainWindow.EditorMode.cs`)
+
+- `EditorMode` enum: `Empty`, `Image`, `Video`.
+- `MainWindow.EditorMode` dependency property (default `EditorMode.Empty`), convenience helpers `IsEmptyMode`, `IsImageMode`, `IsVideoMode`, and event `EditorModeChanged` (`Action<EditorMode>?`).
+- `SetEditorMode(EditorMode mode, ImageSource? imageSource = null, string? imageSourcePath = null)` switches mode, optionally displays a photo in the existing preview surface, and seeds the default lowercase `_edited` save filename from `imageSourcePath`.
+- `SetImageSourcePath(string? path)`, `ShowImagePreview(ImageSource? source)`, `ClearImagePreview()`, `ActiveImageSourcePath`, `SaveImageExtension` (default `"png"`), `DefaultEditedSuffix` (`"_edited"`), and `SaveDialogTitle` (`"Save Image"` in image mode, `"Save Video"` in video mode).
+- Command/event hooks:
+  - `OpenFileCommand` (`ICommand?`) / `OpenFileRequested` (`EventHandler?`) — fired from `ChooseVideo(append: false)` when wired (falls back to the existing file picker titled `"Open file"`).
+  - `SaveImageCommand` (`ICommand?`) / `SaveImageRequested` (`Action<string, string>?` with `(baseFileName, extension)`) — fired from `OnExportSaveClick` in image mode without invoking video export or `ffprobe`.
+  - `ConvertFileCommand` (`ICommand?`) / `ConvertFileRequested` (`EventHandler?`) — fired from `MenuConvertClipClipGoButton` via `TriggerConvertFileFromMenu()` (falls back to existing `ClipClipGoLauncher` flow for video clips).
+
+#### UI entry points and copy updates
+
+- **Open / replace actions:** Renamed `OpenVideoButton` to `"Open file"`, general right-click menu entry to `"Open a Different File"`, file picker title (non-append) to `"Open file"`, and replacement pop-up text to `"Opening another file replaces the existing file opened, do you want to proceed?"` with button `"Choose Another File"`.
+- **Empty mode:** Added `EmptyEditingPanelHost` / `EmptyEditingPanelText` (`"Open a file to show relevant editing options"`) centered in `FloatingBottomPanel` while hiding `SegmentedMenuTrack` and `ToolPanelsHost`. Updated `EmptyStateLayer` headline (`"Open a file to start editing"`), subtitle (`"Click or drop a file to start the project."`), and tooltip (`"Click or drop a file to open"`) while preserving click and drag-and-drop affordances.
+- **Image mode:** Reuses `PopulatedPreviewLayer` / `SamplePreviewImage` (with `AutomationProperties.Name="Image preview"`). Sets `SegmentedMenuTabs.Columns = 3` (`MinWidth = 280`), collapses `TabVideo` and `TabAudioCursorHost`, enables `Adjust`, `Filters`, and `Crop` with `Adjust` selected by default, and hides playback/timeline controls.
+- **Video mode:** Shows all five tabs (`Columns = 5`, `MinWidth = 460`) with `Video` selected by default. Added `SegmentedMenuGrid.SizeChanged` (`OnSegmentedMenuGridSizeChanged`) plus post-layout indicator refresh in `ApplyEditorModeLayout` so `SegmentSelectionIndicator` stays sized cleanly when switching between 3-tab and 5-tab modes.
+- **Three-dot menu:** Renamed `MenuConvertClipClipGoButton` to `"Convert File Using ClipClipGo"` (enabled when `_selectedClip != null || IsImageMode`). Kept `MenuSaveFrameButton` (`"Save Video Frame as Photo"`) visible and grayed out in image mode (`CanCaptureVideoFrame` returns `false` when `IsImageMode`).
+- **Save dialog (`SaveVideoModalOverlay`):** Dynamically sets `SaveModalTitleText` (`"Save Image"` / `"Save Video"`) and `SaveFilenameLabelText` (`"Save image as:"` / `"Save video as:"`). Hides `SaveQualitySelectorBorder`, `SaveCustomOptionsPanel`, `SaveClipClipGoRow`, `SaveEstimatedSizeRow`, `ExportStatusText`, and `ExportOpenLocationButton` in image mode. Keeps editable filename (`SaveFilenameLink` / `SaveFilenameTextBox`) and uses lowercase `_edited` suffix by default for both image and video modes.
+
+#### Build and verification results
+
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Layout & theme checks (`obj/ModeUiCheck`):** Verified empty, image, and video modes (including Save dialogs, 3-dot menu copy, replacement pop-up copy, tab visibility/selection, disabled `"Save Video Frame as Photo"` in image mode, lowercase `_edited` defaults, and `SaveImageRequested`) in both **Dark** and **Light** themes — **ALL CHECKS PASSED** (74/74 assertions). Visually inspected all rendered PNG screenshots in `obj/ModeUiCheck/screenshots/` (`empty_dark.png`, `empty_light.png`, `image_dark.png`, `image_light.png`, `image_save_dark.png`, `image_save_light.png`, `video_dark.png`, `video_light.png`, `video_save_dark.png`, `video_save_light.png`), confirming balanced pill indicator sizing in both 3-tab and 5-tab modes after the `SizeChanged` fix.
+
+### Previous update (Replaced REVice Editor branding logo with `image(20261228-143641).webp`)
 
 Files updated: `Assets/Branding/revice-logo.png`, `Assets/Branding/revice-app.ico`, and `HANDOFF.md`. No project code or `.csproj` paths needed changes because both files are already referenced via relative project paths and embedded pack URIs. No installer or shortcut files exist in this project.
 

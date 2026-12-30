@@ -191,8 +191,20 @@ public partial class MainWindow
         SaveConfirmButton.IsEnabled = plan.Blocked == null;
     }
 
-    private async void OnExportSaveClick(object sender, RoutedEventArgs e) =>
+    private async void OnExportSaveClick(object sender, RoutedEventArgs e)
+    {
+        if (IsImageMode)
+        {
+            CommitInlineFilenameEdit();
+            if (SaveImageCommand?.CanExecute(null) == true)
+                SaveImageCommand.Execute(null);
+            else if (SaveImageRequested == null)
+                await SaveOpenPhotoAsync();
+            SaveImageRequested?.Invoke(_saveBaseFileName, SaveImageExtension.ToLowerInvariant());
+            return;
+        }
         await ExportVideoAsync(launchClipClipGo: false, clipClipGoExePath: null);
+    }
 
     private async void OnOpenClipClipGoClick(object sender, RoutedEventArgs e)
     {

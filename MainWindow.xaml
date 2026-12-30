@@ -73,15 +73,15 @@
                        Foreground="{DynamicResource Brush.TextSecondary}"
                        AutomationProperties.LiveSetting="Polite" />
 
-            <!-- Top-left: Open video + animated Undo/Redo pill + sliding Settings gear -->
+            <!-- Top-left: Open file + animated Undo/Redo pill + sliding Settings gear -->
             <Grid Grid.Column="0" HorizontalAlignment="Left" Height="34">
                 <Button x:Name="OpenVideoButton"
                         Style="{StaticResource Button.PillOpen}"
-                        Content="Open video"
+                        Content="Open file"
                         HorizontalAlignment="Left"
                         Click="OnOpenVideoClick"
                         SizeChanged="OnOpenVideoButtonSizeChanged"
-                        AutomationProperties.Name="Open video" />
+                        AutomationProperties.Name="Open file" />
                 <Border x:Name="HistoryPill"
                         HorizontalAlignment="Left"
                         VerticalAlignment="Center"
@@ -377,8 +377,8 @@
                     FocusVisualStyle="{StaticResource FocusVisual.Rounded}"
                     MouseLeftButtonUp="OnEmptyStateClick"
                     KeyDown="OnEmptyStateKeyDown"
-                    ToolTip="Click or drop a video to open"
-                    AutomationProperties.Name="Open a video to start editing"
+                    ToolTip="Click or drop a file to open"
+                    AutomationProperties.Name="Open a file to start editing"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch">
                 <Grid>
@@ -403,10 +403,10 @@
                                HorizontalAlignment="Center"
                                Margin="0,0,0,14"
                                AutomationProperties.Name="REVice Editor logo" />
-                        <TextBlock Text="Open a video to start editing"
+                        <TextBlock Text="Open a file to start editing"
                                    Style="{StaticResource Text.EmptyHeadline}"
                                    Margin="0,0,0,6" />
-                        <TextBlock Text="Click or drop a video file to start the project."
+                        <TextBlock Text="Click or drop a file to start the project."
                                    Style="{StaticResource Text.EmptySubtitle}" />
                     </StackPanel>
                     <Control x:Name="EmptyPreviewLoadingDots"
@@ -462,6 +462,21 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
+                <!-- EMPTY MODE MESSAGE (shown only when no file is open) -->
+                <Grid x:Name="EmptyEditingPanelHost"
+                      Grid.RowSpan="2"
+                      MinHeight="206"
+                      Visibility="Collapsed">
+                    <TextBlock x:Name="EmptyEditingPanelText"
+                               Text="Open a file to show relevant editing options"
+                               FontSize="13"
+                               Foreground="{DynamicResource Brush.TextMuted}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap" />
+                </Grid>
+
                 <!-- CENTERED MAIN EDITING MENU -->
                 <Border x:Name="SegmentedMenuTrack"
                         Grid.Row="0"
@@ -470,7 +485,7 @@
                         Padding="4"
                         HorizontalAlignment="Center"
                         Margin="0,0,0,12">
-                    <Grid x:Name="SegmentedMenuGrid" MinWidth="460">
+                    <Grid x:Name="SegmentedMenuGrid" MinWidth="460" SizeChanged="OnSegmentedMenuGridSizeChanged">
                         <Border x:Name="SegmentSelectionIndicator"
                                 Background="{DynamicResource Brush.SegmentIndicator}"
                                 BorderBrush="{DynamicResource Brush.SegmentIndicatorBorder}"
@@ -485,7 +500,7 @@
                             </Border.RenderTransform>
                         </Border>
 
-                        <UniformGrid Rows="1" Columns="5">
+                        <UniformGrid x:Name="SegmentedMenuTabs" Rows="1" Columns="5">
                             <RadioButton x:Name="TabVideo"
                                          GroupName="EditorSection"
                                          Style="{StaticResource RadioButton.SegmentOption}"
@@ -1300,14 +1315,16 @@
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource Brush.TextMuted}"
                                Margin="0,0,0,3" />
-                    <TextBlock Text="Save Video"
+                    <TextBlock x:Name="SaveModalTitleText"
+                               Text="Save Video"
                                FontSize="22"
                                FontWeight="Bold"
                                Foreground="{DynamicResource Brush.TextPrimary}"
                                Margin="0,0,0,18" />
 
                     <!-- Quality segmented pill (full content width) -->
-                    <Border Background="{DynamicResource Brush.SegmentTrack}"
+                    <Border x:Name="SaveQualitySelectorBorder"
+                            Background="{DynamicResource Brush.SegmentTrack}"
                             CornerRadius="20"
                             Padding="4"
                             Margin="0,0,0,20">
@@ -1432,9 +1449,10 @@
                         </DockPanel>
                     </StackPanel>
 
-                    <!-- Save video as: inline editable hyperlink filename -->
+                    <!-- Save as: inline editable hyperlink filename -->
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,18" VerticalAlignment="Center">
-                        <TextBlock Text="Save video as:"
+                        <TextBlock x:Name="SaveFilenameLabelText"
+                                   Text="Save video as:"
                                    FontSize="13.5"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
                                    VerticalAlignment="Center"
@@ -1443,8 +1461,8 @@
                                 Style="{StaticResource Button.FilenameLink}"
                                 Content="Sample Video.mp4"
                                 Click="OnSaveFilenameLinkClick"
-                                ToolTip="Click to rename video"
-                                AutomationProperties.Name="Rename output video file" />
+                                ToolTip="Click to rename file"
+                                AutomationProperties.Name="Rename output file" />
                         <TextBox x:Name="SaveFilenameTextBox"
                                  Visibility="Collapsed"
                                  Width="190"
@@ -1457,11 +1475,11 @@
                                  BorderThickness="1"
                                  KeyDown="OnSaveFilenameKeyDown"
                                  LostFocus="OnSaveFilenameLostFocus"
-                                 AutomationProperties.Name="Output video filename" />
+                                 AutomationProperties.Name="Output filename" />
                     </StackPanel>
 
                     <!-- Convert file type using ClipClipGO row (same position in Original Quality and Custom) -->
-                    <Grid Margin="0,0,0,22">
+                    <Grid x:Name="SaveClipClipGoRow" Margin="0,0,0,22">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -1481,7 +1499,7 @@
                                 AutomationProperties.Name="Open ClipClipGO" />
                     </Grid>
 
-                    <DockPanel Margin="0,0,0,26">
+                    <DockPanel x:Name="SaveEstimatedSizeRow" Margin="0,0,0,26">
                         <TextBlock Text="Estimated file size"
                                    FontSize="12.5"
                                    Foreground="{DynamicResource Brush.TextSecondary}"
@@ -1916,7 +1934,7 @@
                                 IsEnabled="False"
                                 Style="{StaticResource Button.MenuRow}"
                                 Click="OnMenuConvertClipClipGoClick"
-                                AutomationProperties.Name="Convert Video Using ClipClipGo">
+                                AutomationProperties.Name="Convert File Using ClipClipGo">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="22" />
@@ -1930,7 +1948,7 @@
                                         <Path Data="M 11.5,2 L 16,7 L 11.5,12" Stroke="{DynamicResource Brush.TextPrimary}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
                                     </Canvas>
                                 </Viewbox>
-                                <TextBlock Grid.Column="1" Text="Convert Video Using ClipClipGo" VerticalAlignment="Center" HorizontalAlignment="Left" />
+                                <TextBlock Grid.Column="1" Text="Convert File Using ClipClipGo" VerticalAlignment="Center" HorizontalAlignment="Left" />
                             </Grid>
                         </Button>
                     </StackPanel>
@@ -2153,13 +2171,13 @@
                         <ScaleTransform x:Name="OpenConfirmCardScale" ScaleX="1" ScaleY="1" />
                     </Border.RenderTransform>
                     <StackPanel>
-                        <TextBlock Text="Opening another video replaces all timeline clips, do you want to proceed?"
+                        <TextBlock Text="Opening another file replaces the existing file opened, do you want to proceed?"
                                    FontSize="12.5"
                                    Foreground="{DynamicResource Brush.TextPrimary}"
                                    TextWrapping="Wrap"
                                    Margin="10,0,10,12" />
                         <Button x:Name="ChooseAnotherVideoButton"
-                                Content="Choose Another Video"
+                                Content="Choose Another File"
                                 HorizontalAlignment="Stretch"
                                 Height="32"
                                 FontSize="11.5"
@@ -2170,7 +2188,7 @@
                                 BorderThickness="1"
                                 Cursor="Hand"
                                 Click="OnChooseAnotherVideoClick"
-                                AutomationProperties.Name="Choose Another Video">
+                                AutomationProperties.Name="Choose Another File">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Border x:Name="Bg"

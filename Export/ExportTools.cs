@@ -155,6 +155,23 @@ internal static class ExportTools
     internal static Task<byte[]> RenderCapturedPhotoAsync(byte[] frame, string graph, CancellationToken token) =>
         RenderPipedBitmapAsync(frame, ["-f", "image2pipe", "-c:v", "bmp"], ["-vf", graph], token);
 
+    internal static Task<byte[]> RenderPhotoPngAsync(byte[] png, string grade, CropState crop, string look,
+        double intensity, CancellationToken token)
+    {
+        const string photoColors = "scale=out_color_matrix=bt709:out_range=limited,format=yuv444p";
+        string effects = grade.Length == 0 ? photoColors : grade.Replace(AdjustmentFilters.WorkingFormat, photoColors);
+        effects = FilterLooks.Combine(CropGeometry.Compose(effects, crop), look, intensity);
+        string alpha = CropGeometry.Compose("format=gray", crop);
+        // Run spatial edits on both branches. Color adjustments must never change transparency.
+        string graph = $"[0:v]format=rgba,split[color][mask];" +
+            $"[color]{effects},scale=in_color_matrix=bt709:in_range=limited:out_range=full,format=rgb24[rgb];" +
+            $"[mask]alphaextract,{alpha}[alpha];[rgb][alpha]alphamerge,format=rgba[out]";
+        return RunOutputAsync("ffmpeg", ["-nostdin", "-v", "error", "-filter_complex_threads", "2",
+            "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0", "-filter_complex", graph,
+            "-map", "[out]", "-frames:v", "1", "-c:v", "png", "-threads:v", "1",
+            "-f", "image2pipe", "pipe:1"], token, ReadBytesAsync, png);
+    }
+
     internal static Task<byte[]> RenderCapturedAdjustedFrameAsync(byte[] frame, string filter, CancellationToken token)
     {
         const string rgbToWorking = "scale=out_color_matrix=bt709:out_range=limited,format=yuv444p,setparams=colorspace=bt709:range=limited";

@@ -335,6 +335,8 @@ public partial class MainWindow : Window
             if (Keyboard.FocusedElement is TextBoxBase or PasswordBox)
                 return;
 
+            if (IsImageMode) return;
+
             if (e.Key == Key.Space)
             {
                 e.Handled = true;
@@ -462,6 +464,13 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
+            if (_photoOpenJob != null || IsImageMode && IsVideoLoading)
+            {
+                CancelCandidate();
+                SetPreviewStatus("");
+                e.Handled = true;
+                return;
+            }
             if (_cropDragThumb != null)
             {
                 CancelCropGestures();
@@ -502,37 +511,40 @@ public partial class MainWindow : Window
 
     private void OnWindowDragOver(object sender, DragEventArgs e)
     {
-        bool canAccept = !IsVideoLoading
-            && (EmptyStateLayer.Visibility == Visibility.Visible || AddVideoModalOverlay.Visibility == Visibility.Visible)
-            && SaveVideoModalOverlay.Visibility != Visibility.Visible;
-        if (!canAccept || !e.Data.GetDataPresent(DataFormats.FileDrop))
-        {
-            e.Effects = DragDropEffects.None;
-            e.Handled = true;
-            return;
-        }
-        var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-        bool supported = files is { Length: > 0 } && SupportedVideoExtensions.Contains(
-            System.IO.Path.GetExtension(files[0]), StringComparer.OrdinalIgnoreCase);
-        e.Effects = supported ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Effects = GetDroppedFile(e, out _) != null ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnWindowDrop(object sender, DragEventArgs e)
     {
-        if (IsVideoLoading)
-        {
-            e.Handled = true;
-            return;
-        }
-        bool isAdd = AddVideoModalOverlay.Visibility == Visibility.Visible;
-        bool isEmpty = EmptyStateLayer.Visibility == Visibility.Visible;
-        if ((!isAdd && !isEmpty) || SaveVideoModalOverlay.Visibility == Visibility.Visible) return;
-        if (e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
-
         e.Handled = true;
-        if (isAdd) CloseAddVideoModal(animate: false);
-        RequestOpen(files[0], append: isAdd);
+        string? path = GetDroppedFile(e, out bool isAdd);
+        if (path == null) return;
+        if (isAdd)
+        {
+            CloseAddVideoModal(animate: false);
+            RequestOpen(path, append: true);
+        }
+        else if (_clips.Count > 0 || IsImageMode)
+            ShowOpenConfirmPopup(path);
+        else
+            RequestOpen(path, append: false);
+    }
+
+    private string? GetDroppedFile(DragEventArgs e, out bool isAdd)
+    {
+        isAdd = AddVideoModalOverlay.IsVisible;
+        if (IsVideoLoading || SaveVideoModalOverlay.IsVisible || SaveFrameModalOverlay.IsVisible ||
+            OpenConfirmOverlay.IsVisible || CancelConfirmOverlay.IsVisible || ExportProgressModalOverlay.IsVisible ||
+            CustomCropModalOverlay.IsVisible || CustomValueModalOverlay.IsVisible || IsAdjustSpeedModalOpen ||
+            !e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files)
+            return null;
+
+        bool firstIsVideo = SupportedVideoExtensions.Contains(System.IO.Path.GetExtension(files[0]), StringComparer.OrdinalIgnoreCase);
+        if (isAdd) return firstIsVideo ? files[0] : null;
+        if (EmptyStateLayer.IsVisible) return files.Length == 1 || firstIsVideo ? files[0] : null;
+        return files.Length == 1 && IsInsideElement(e.OriginalSource as DependencyObject, PreviewStage) ? files[0] : null;
     }
 
     public void OpenAddVideoModal()
@@ -679,6 +691,8 @@ public partial class MainWindow : Window
         SetValue(HasTimelineClipsPropertyKey, showClip);
         UpdateVideoLoadingLock();
         UpdateHistoryPill(showClip, animate: _isLoaded);
+
+        SetEditorMode(isEmpty ? EditorMode.Empty : EditorMode.Video);
 
         HideTimestampBubbleImmediate();
     }
@@ -829,7 +843,15 @@ public partial class MainWindow : Window
         if (sender is not RadioButton rb || rb.Tag is not string tagStr || !int.TryParse(tagStr, out int index))
             return;
 
-        if (index != 0 && _clips.Count == 0)
+        if (IsImageMode)
+        {
+            if (index is not (2 or 3 or 4))
+            {
+                TabAdjust.IsChecked = true;
+                return;
+            }
+        }
+        else if (index != 0 && _clips.Count == 0)
         {
             SelectVideoForEmptyTimeline();
             return;
@@ -848,7 +870,12 @@ public partial class MainWindow : Window
 
     public void SetActivePanelImmediate(int targetIndex)
     {
-        if (targetIndex != 0 && _clips.Count == 0)
+        if (IsImageMode)
+        {
+            if (targetIndex is not (2 or 3 or 4))
+                targetIndex = 2;
+        }
+        else if (targetIndex != 0 && _clips.Count == 0)
         {
             SelectVideoForEmptyTimeline();
             return;
@@ -936,13 +963,20 @@ public partial class MainWindow : Window
         outgoing.BeginAnimation(OpacityProperty, fadeOut);
     }
 
+    private void OnSegmentedMenuGridSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isLoaded)
+            UpdateSegmentIndicator(animate: false);
+    }
+
     public void UpdateSegmentIndicator(bool animate)
     {
         double totalWidth = SegmentedMenuGrid.ActualWidth;
         if (totalWidth <= 0) return;
 
-        double segmentWidth = totalWidth / 5.0;
-        double targetX = _selectedSegmentIndex * segmentWidth;
+        var (slotIndex, totalSlots) = GetSegmentIndicatorPosition();
+        double segmentWidth = totalWidth / totalSlots;
+        double targetX = slotIndex * segmentWidth;
         SegmentSelectionIndicator.Width = segmentWidth;
 
         if (!animate)
@@ -1659,16 +1693,24 @@ public partial class MainWindow : Window
     public void RefreshDefaultExportName()
     {
         if (_userEditedSaveFileName) return;
+        if (IsImageMode)
+        {
+            string baseName = !string.IsNullOrWhiteSpace(ActiveImageSourcePath)
+                ? System.IO.Path.GetFileNameWithoutExtension(ActiveImageSourcePath)
+                : "image";
+            _saveBaseFileName = $"{baseName}{DefaultEditedSuffix}";
+            return;
+        }
         _saveBaseFileName = _clips.Count > 0
-            ? $"{System.IO.Path.GetFileNameWithoutExtension(_clips[0].OriginalSource.LocalPath)}_Edited"
-            : "Sample Video";
+            ? $"{System.IO.Path.GetFileNameWithoutExtension(_clips[0].OriginalSource.LocalPath)}{DefaultEditedSuffix}"
+            : $"Sample Video{DefaultEditedSuffix}";
     }
 
     public void OpenSaveModal()
     {
-        if (_candidate != null)
+        if (IsVideoLoading)
         {
-            SetPreviewStatus("Wait for the video to finish opening before saving.", transient: true);
+            SetPreviewStatus("Wait for the file to finish opening before saving.", transient: true);
             return;
         }
         if (_isPlaying) SetPreviewPlaying(false);
@@ -1681,14 +1723,18 @@ public partial class MainWindow : Window
         UpdateSaveFilenameDisplay();
         _lastSavedExportPath = null;
         ExportOpenLocationButton.Visibility = Visibility.Collapsed;
-        SaveCustomOptionsPanel.Visibility = _selectedSaveQualityIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        ApplySaveModalModeChrome();
+        if (IsImageMode) PreparePhotoSave();
         SaveVideoModalOverlay.Opacity = 0.0;
         SaveModalCardScale.ScaleX = 0.94;
         SaveModalCardScale.ScaleY = 0.94;
         SaveVideoModalOverlay.Visibility = Visibility.Visible;
         SaveVideoModalOverlay.UpdateLayout();
-        UpdateSaveQualityIndicator(animate: false);
-        InspectExportInputs();
+        if (!IsImageMode)
+        {
+            UpdateSaveQualityIndicator(animate: false);
+            InspectExportInputs();
+        }
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         SaveVideoModalOverlay.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
@@ -1815,7 +1861,8 @@ public partial class MainWindow : Window
     private void UpdateSaveFilenameDisplay()
     {
         if (SaveFilenameLink == null) return;
-        SaveFilenameLink.Content = $"{_saveBaseFileName}.{SaveContainer.ToLowerInvariant()}";
+        string ext = IsImageMode ? SaveImageExtension.ToLowerInvariant() : SaveContainer.ToLowerInvariant();
+        SaveFilenameLink.Content = $"{_saveBaseFileName}.{ext}";
     }
 
     // -------------------------------------------------------------------

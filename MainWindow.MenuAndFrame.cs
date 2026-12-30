@@ -64,7 +64,7 @@ public partial class MainWindow
     private CancellationTokenSource? _frameCaptureJob;
     private bool _isSavingVideoFrame;
 
-    private bool CanCaptureVideoFrame => _activeClip?.View.IsVisible == true && _playbackItem != null
+    private bool CanCaptureVideoFrame => !IsImageMode && _activeClip?.View.IsVisible == true && _playbackItem != null
         && PreviewMediaHost.ActualWidth >= 1 && PreviewMediaHost.ActualHeight >= 1;
 
     public string SaveFrameBaseFileName => _saveFrameBaseFileName;
@@ -1096,7 +1096,7 @@ public partial class MainWindow
         if (MenuUndoButton != null) MenuUndoButton.IsEnabled = CanUndo;
         if (MenuRedoButton != null) MenuRedoButton.IsEnabled = CanRedo;
         MenuSaveFrameButton.IsEnabled = CanCaptureVideoFrame;
-        MenuConvertClipClipGoButton.IsEnabled = _selectedClip != null;
+        MenuConvertClipClipGoButton.IsEnabled = _selectedClip != null || IsImageMode;
 
         var mode = (Application.Current as App)?.CurrentAppearance ?? AppearancePreference.System;
         if (AppearanceSystemCheck != null) AppearanceSystemCheck.Visibility = mode == AppearancePreference.System ? Visibility.Visible : Visibility.Collapsed;
@@ -1195,30 +1195,7 @@ public partial class MainWindow
     {
         e.Handled = true;
         CloseMainMenu(animate: false);
-        if (_selectedClip is not { } selected) return;
-
-        string? exePath = ClipClipGoLauncher.FindExecutable();
-        if (exePath == null)
-        {
-            try
-            {
-                ClipClipGoLauncher.OpenReleasesPage();
-            }
-            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-            {
-                SetPreviewStatus($"ClipClipGO is not installed. Visit {ClipClipGoLauncher.ReleasesUrl}");
-            }
-            return;
-        }
-
-        try
-        {
-            ClipClipGoLauncher.Launch(exePath, selected.OriginalSource.LocalPath);
-        }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-        {
-            SetPreviewStatus($"Could not launch ClipClipGO: {error.Message}");
-        }
+        TriggerConvertFileFromMenu();
     }
 
     // -------------------------------------------------------------------

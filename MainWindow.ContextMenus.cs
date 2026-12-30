@@ -286,7 +286,7 @@ public partial class MainWindow
     {
         var items = new List<ContextMenuEntry>
         {
-            new("Open Another Video", "\uE8E5", !IsVideoLoading, () => OnOpenVideoClick(OpenVideoButton, new RoutedEventArgs())),
+            new("Open a Different File", "\uE8E5", !IsVideoLoading, () => OnOpenVideoClick(OpenVideoButton, new RoutedEventArgs())),
             MenuSeparator,
             new("Undo Changes", "\uE7A7", CanUndo, () => Undo()),
             new("Redo Changes", "\uE7A6", CanRedo, () => Redo()),
@@ -366,9 +366,9 @@ public partial class MainWindow
         ContextMenuKind.AdjustTool => Math.Abs(AdjustValues.GetValueOrDefault(toolName)) > 0.001,
         ContextMenuKind.FilterTool => !string.Equals(toolName, FilterLooks.Original, StringComparison.Ordinal) &&
                                       Math.Abs(FilterIntensities.GetValueOrDefault(toolName, 100) - 100) > 0.001,
-        ContextMenuKind.CropTransformTool => _playbackItem != null && Math.Abs(GetCropTransformValue(toolName)) > 0.001,
-        ContextMenuKind.CropPresetTool => _playbackItem != null && !string.Equals(_playbackItem.Crop.Preset, "ORIGINAL", StringComparison.Ordinal),
-        ContextMenuKind.CropActionTool => _playbackItem != null && (toolName == "MIRROR VIDEO" ? _playbackItem.Crop.Mirrored : _playbackItem.Crop.QuarterTurns != 0),
+        ContextMenuKind.CropTransformTool => CanEditCrop && Math.Abs(GetCropTransformValue(toolName)) > 0.001,
+        ContextMenuKind.CropPresetTool => CanEditCrop && CurrentCrop.Preset != "ORIGINAL",
+        ContextMenuKind.CropActionTool => CanEditCrop && (toolName == "MIRROR VIDEO" ? CurrentCrop.Mirrored : CurrentCrop.QuarterTurns != 0),
         _ => false
     };
 
@@ -403,13 +403,13 @@ public partial class MainWindow
                 break;
 
             case ContextMenuKind.CropTransformTool:
-                if (_playbackItem is not { } cropClip) return;
+                if (!CanEditCrop) return;
                 var updated = toolName switch
                 {
-                    "STRAIGHTEN" => cropClip.Crop with { Straighten = 0 },
-                    "VERTICAL" => cropClip.Crop with { Vertical = 0 },
-                    "HORIZONTAL" => cropClip.Crop with { Horizontal = 0 },
-                    _ => cropClip.Crop
+                    "STRAIGHTEN" => CurrentCrop with { Straighten = 0 },
+                    "VERTICAL" => CurrentCrop with { Vertical = 0 },
+                    "HORIZONTAL" => CurrentCrop with { Horizontal = 0 },
+                    _ => CurrentCrop
                 };
                 CommitCrop(updated, syncControls: true);
                 break;
@@ -419,10 +419,10 @@ public partial class MainWindow
                 break;
 
             case ContextMenuKind.CropActionTool:
-                if (_playbackItem is not { } actClip) return;
+                if (!CanEditCrop) return;
                 var resetOrient = toolName == "MIRROR VIDEO"
-                    ? actClip.Crop with { Mirrored = false }
-                    : actClip.Crop with { QuarterTurns = 0 };
+                    ? CurrentCrop with { Mirrored = false }
+                    : CurrentCrop with { QuarterTurns = 0 };
                 CommitCrop(resetOrient, syncControls: true);
                 break;
         }

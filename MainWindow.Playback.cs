@@ -75,7 +75,7 @@ public partial class MainWindow
 
     private void UpdateVideoLoadingLock()
     {
-        bool loading = _candidate != null || _compatiblePreviewJob != null;
+        bool loading = _candidate != null || _compatiblePreviewJob != null || _photoOpenJob != null;
         bool appending = loading && _appendCandidate;
         _appendLoading = appending;
         SetValue(IsVideoLoadingPropertyKey, loading);
@@ -99,7 +99,7 @@ public partial class MainWindow
     private void OnOpenVideoClick(object sender, RoutedEventArgs e)
     {
         if (IsVideoLoading) return;
-        if (_clips.Count > 0)
+        if (_clips.Count > 0 || IsImageMode)
         {
             OpenOpenConfirmPopup();
             return;
@@ -116,11 +116,22 @@ public partial class MainWindow
     {
         if (IsVideoLoading) return;
         if (append && _clips.Count == 0) return;
+        if (!append && OpenFileCommand?.CanExecute(null) == true)
+        {
+            OpenFileCommand.Execute(null);
+            return;
+        }
+        if (!append && OpenFileRequested != null)
+        {
+            OpenFileRequested.Invoke(this, EventArgs.Empty);
+            return;
+        }
         string patterns = string.Join(';', SupportedVideoExtensions.Select(extension => $"*{extension}"));
         var picker = new OpenFileDialog
         {
-            Title = append ? "Add video" : "Open video",
-            Filter = $"Video files ({patterns})|{patterns}",
+            Title = append ? "Add video" : "Open file",
+            Filter = append ? $"Video files ({patterns})|{patterns}" :
+                $"Photos and videos|{PhotoDocument.OpenPatterns};{patterns}|Images|{PhotoDocument.OpenPatterns}|Video files|{patterns}|All files (*.*)|*.*",
             FilterIndex = 1,
             CheckFileExists = true,
             Multiselect = false
@@ -143,22 +154,28 @@ public partial class MainWindow
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException)
         {
-            SetPreviewStatus("Couldn’t open the video. Check the file path.");
+            SetPreviewStatus("Couldn’t open the file. Check the path.");
         }
     }
 
     private void RequestOpen(string path, bool append)
     {
         if (IsVideoLoading) return;
-        if (!SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
-            !Uri.TryCreate(path, UriKind.Absolute, out var originalSource) || !originalSource.IsFile || originalSource.IsUnc)
+        if (!Uri.TryCreate(path, UriKind.Absolute, out var originalSource) || !originalSource.IsFile || originalSource.IsUnc)
         {
-            SetPreviewStatus(CannotOpenClip);
+            SetPreviewStatus("Choose a local image or video file.");
             return;
         }
         if (!File.Exists(originalSource.LocalPath))
         {
-            SetPreviewStatus("Couldn’t open the video. The file is missing or inaccessible.");
+            SetPreviewStatus("Couldn’t open the file. It is missing or inaccessible.");
+            return;
+        }
+
+        if (!SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+        {
+            if (append) SetPreviewStatus("Only video files can be added to the timeline.");
+            else _ = OpenPhotoAsync(originalSource.LocalPath);
             return;
         }
 
@@ -170,7 +187,7 @@ public partial class MainWindow
         var item = new TimelineClip(originalSource);
         _candidate = item;
         _appendCandidate = isAppend;
-        SetValue(IsInitialVideoLoadingPropertyKey, _clips.Count == 0);
+        SetValue(IsInitialVideoLoadingPropertyKey, _clips.Count == 0 && !IsImageMode);
         UpdateVideoLoadingLock();
         if (_clips.Count == 0)
             Dispatcher.BeginInvoke(AlignTimelineLoadingDots, DispatcherPriority.Loaded);
@@ -403,6 +420,7 @@ public partial class MainWindow
         _resumeAfterScrub = false;
         _playheadThumb?.CancelDrag();
         ReleaseCurrentPlayer();
+        if (IsImageMode) ClearPhotoDocument();
         _clips.Clear();
         // Add item to _clips BEFORE ResetHistory so DisposeUnreferencedClips keeps its preview proxy alive while disposing old clips!
         _clips.Add(item);
@@ -583,6 +601,9 @@ public partial class MainWindow
 
     private void CancelCandidate(bool replacing = false)
     {
+        var photoJob = _photoOpenJob;
+        _photoOpenJob = null;
+        photoJob?.Cancel();
         CancelCompatiblePreview();
         ReleaseClip(ref _pendingClip);
         if (_candidate is { } item) DisposeTimelineClip(item);
@@ -627,6 +648,7 @@ public partial class MainWindow
         CancelAudioChannelPreview();
         CancelCandidate();
         ReleaseCurrentPlayer();
+        if (IsImageMode) ClearPhotoDocument();
         _clips.Clear();
         ResetHistory();
     }

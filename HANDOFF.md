@@ -2,6 +2,20 @@
 
 REVice Editor is a native C# and WPF editor for trimming, previewing, and exporting local video clips and for editing one still image at a time. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide video adjustments and filters, and persistent History for successful video and photo saves.
 
+## Updated Vignette, Mirror, and Rotate icons
+
+Files changed: `MainWindow.AdjustIcons.cs`, `MainWindow.Crop.cs`, and `HANDOFF.md`.
+
+- **Vignette (`CreateVignetteIcon` in `MainWindow.AdjustIcons.cs`):** Replaced with the inner symbol from the standalone Vignette reference (`CombinedGeometry` excluding an inscribed `r=6.3` circle from a `16×16` rounded square), omitting the outer square frame.
+- **Mirror (`CreateMirrorIcon` in `MainWindow.Crop.cs`):** Redrawn as two mirrored outlined right triangles with a horizontal double-headed arrow above them.
+- **Rotate (`CreateRotateQuarterTurnIcon` in `MainWindow.Crop.cs`):** Redrawn as a rounded square with a counterclockwise curved arrow above its top-right corner on the 90° rotate button (`CropRotateVideoButton`). The Crop/Rotate group-switch icon remains unchanged.
+- All three symbols bind to ancestor `RadioButton.Foreground` / `Button.Foreground` and preserve existing button frames, commands, tooltips, and accessible names.
+
+### Build and checks run
+
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Visual verification (`obj/IconsAndPillCheck`):** Visually inspected all three updated glyphs at actual button size in both **Dark** and **Light** themes (`adjust_dark_unselected.png`, `adjust_light_unselected.png`, `crop_dark_unselected.png`, `crop_light_unselected.png`).
+
 ## Inline preview zoom editor, fine Ctrl steps, divider fade, and Vignette icon
 
 Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.PreviewZoom.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.AdjustIcons.cs`, and `HANDOFF.md`.

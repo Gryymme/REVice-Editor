@@ -291,33 +291,21 @@ public partial class MainWindow
 
     private static UIElement CreateVignetteIcon()
     {
-        // Solid outer circle outline with 12 mathematically centered, evenly spaced inner dots.
-        var canvas = new Canvas { Width = 20, Height = 20 };
-        var fg = BindAncestorForeground();
-
-        const double cx = 10.0, cy = 10.0;
-        var outer = new Ellipse { Width = 17, Height = 17, StrokeThickness = 1.5 };
-        outer.SetBinding(Shape.StrokeProperty, fg);
-        Canvas.SetLeft(outer, cx - 8.5);
-        Canvas.SetTop(outer, cy - 8.5);
-        canvas.Children.Add(outer);
-
-        const int dotCount = 12;
-        const double ringRadius = 4.9;
-        const double dotSize = 1.45;
-        for (int i = 0; i < dotCount; i++)
+        // Inner symbol from the Vignette reference (omitting outer square):
+        // rounded square with a circular cutout leaving four crisp vignette corners.
+        var shape = new Path
         {
-            double angle = (2.0 * Math.PI * i) / dotCount;
-            double dx = cx + Math.Cos(angle) * ringRadius - dotSize / 2.0;
-            double dy = cy + Math.Sin(angle) * ringRadius - dotSize / 2.0;
-            var dot = new Ellipse { Width = dotSize, Height = dotSize };
-            dot.SetBinding(Shape.FillProperty, fg);
-            Canvas.SetLeft(dot, dx);
-            Canvas.SetTop(dot, dy);
-            canvas.Children.Add(dot);
-        }
-
-        return canvas;
+            Width = 20,
+            Height = 20,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Data = new CombinedGeometry(
+                GeometryCombineMode.Exclude,
+                new RectangleGeometry(new Rect(2, 2, 16, 16), 2.0, 2.0),
+                new EllipseGeometry(new Point(10, 10), 6.3, 6.3))
+        };
+        shape.SetBinding(Shape.FillProperty, BindAncestorForeground());
+        return shape;
     }
 
     private static UIElement CreateCustomCropTransformIcon(string name)

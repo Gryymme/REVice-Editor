@@ -294,29 +294,40 @@ public partial class MainWindow
 
     private static UIElement CreateMirrorIcon()
     {
+        // Mirrored outlined right triangles with a horizontal double-headed arrow above them.
         var canvas = new Canvas { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var fgBinding = new System.Windows.Data.Binding(nameof(Control.Foreground))
         {
             RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
         };
-        var axis = new Line { X1 = 10, Y1 = 2.5, X2 = 10, Y2 = 17.5, StrokeThickness = 1.4, StrokeDashArray = new DoubleCollection { 2, 1.8 } };
-        axis.SetBinding(Shape.StrokeProperty, fgBinding);
+
+        var arrow = new Path
+        {
+            Data = Geometry.Parse("M 3.2,4.5 L 16.8,4.5 M 5.2,2.5 L 3.0,4.5 L 5.2,6.5 M 14.8,2.5 L 17.0,4.5 L 14.8,6.5"),
+            StrokeThickness = 1.45,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round
+        };
+        arrow.SetBinding(Shape.StrokeProperty, fgBinding);
+
         var leftTri = new Polygon
         {
-            Points = new PointCollection { new(8, 5), new(2.5, 15), new(8, 15) },
-            StrokeThickness = 1.4,
+            Points = new PointCollection { new(8.6, 8.2), new(2.6, 17.6), new(8.6, 17.6) },
+            StrokeThickness = 1.45,
             StrokeLineJoin = PenLineJoin.Round
         };
         leftTri.SetBinding(Shape.StrokeProperty, fgBinding);
-        leftTri.SetBinding(Shape.FillProperty, fgBinding);
+
         var rightTri = new Polygon
         {
-            Points = new PointCollection { new(12, 5), new(17.5, 15), new(12, 15) },
-            StrokeThickness = 1.4,
+            Points = new PointCollection { new(11.4, 8.2), new(17.4, 17.6), new(11.4, 17.6) },
+            StrokeThickness = 1.45,
             StrokeLineJoin = PenLineJoin.Round
         };
         rightTri.SetBinding(Shape.StrokeProperty, fgBinding);
-        canvas.Children.Add(axis);
+
+        canvas.Children.Add(arrow);
         canvas.Children.Add(leftTri);
         canvas.Children.Add(rightTri);
         return canvas;
@@ -324,26 +335,38 @@ public partial class MainWindow
 
     private static UIElement CreateRotateQuarterTurnIcon()
     {
-        var path = new Path
+        // Rounded square with a counterclockwise curved arrow above its top-right corner.
+        var canvas = new Canvas { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var fgBinding = new System.Windows.Data.Binding(nameof(Control.Foreground))
         {
-            Width = 20,
-            Height = 20,
-            Stretch = Stretch.Uniform,
+            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
+        };
+
+        var square = new Rectangle
+        {
+            Width = 10.6,
+            Height = 10.6,
+            RadiusX = 2.0,
+            RadiusY = 2.0,
+            StrokeThickness = 1.5
+        };
+        square.SetBinding(Shape.StrokeProperty, fgBinding);
+        Canvas.SetLeft(square, 2.8);
+        Canvas.SetTop(square, 7.2);
+
+        var arrow = new Path
+        {
+            Data = Geometry.Parse("M 17.2,8.4 L 17.2,6.2 A 3.4,3.4 0 0 0 13.8,2.8 L 11.2,2.8 M 13.1,1.1 L 11.0,2.8 L 13.1,4.6"),
             StrokeThickness = 1.5,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
-            StrokeLineJoin = PenLineJoin.Round,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Data = Geometry.Parse(
-                "M 7.5,9.5 L 15.5,9.5 Q 17,9.5 17,11 L 17,16 Q 17,17.5 15.5,17.5 L 7.5,17.5 Q 6,17.5 6,16 L 6,11 Q 6,9.5 7.5,9.5 Z " +
-                "M 11.5,6.5 A 5.2,5.2 0 0 0 5.5,3.2 L 7.8,1.2 M 5.5,3.2 L 7.8,5.4")
+            StrokeLineJoin = PenLineJoin.Round
         };
-        path.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Control.Foreground))
-        {
-            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1)
-        });
-        return path;
+        arrow.SetBinding(Shape.StrokeProperty, fgBinding);
+
+        canvas.Children.Add(square);
+        canvas.Children.Add(arrow);
+        return canvas;
     }
 
     internal static UIElement CreateResetIcon()

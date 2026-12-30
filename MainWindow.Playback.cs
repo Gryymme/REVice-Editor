@@ -135,14 +135,30 @@ public partial class MainWindow
 
     private void OpenPreviewClip(string path) => RequestOpen(path, false);
 
+    internal void OpenStartupVideo(string path)
+    {
+        try
+        {
+            OpenPreviewClip(Path.GetFullPath(path));
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException)
+        {
+            SetPreviewStatus("Couldn’t open the video. Check the file path.");
+        }
+    }
+
     private void RequestOpen(string path, bool append)
     {
         if (IsVideoLoading) return;
         if (!SupportedVideoExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
             !Uri.TryCreate(path, UriKind.Absolute, out var originalSource) || !originalSource.IsFile || originalSource.IsUnc)
         {
-            CancelCandidate();
             SetPreviewStatus(CannotOpenClip);
+            return;
+        }
+        if (!File.Exists(originalSource.LocalPath))
+        {
+            SetPreviewStatus("Couldn’t open the video. The file is missing or inaccessible.");
             return;
         }
 

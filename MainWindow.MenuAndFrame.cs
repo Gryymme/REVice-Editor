@@ -970,7 +970,7 @@ public partial class MainWindow
     /// </summary>
     public void AlignTimelineLoadingDots()
     {
-        if (EmptyPreviewLoadingDots == null || EmptyTimelineLoadingDots == null || EmptyTimelineLayer == null) return;
+        if (WindowState == WindowState.Minimized || !EmptyStateLayer.IsVisible || !EmptyTimelineLayer.IsVisible) return;
         if (EmptyStateLayer.ActualWidth <= 0 || EmptyTimelineLayer.ActualWidth <= 0) return;
 
         Point previewCenter = EmptyStateLayer.TranslatePoint(
@@ -981,8 +981,9 @@ public partial class MainWindow
             RootLayout);
 
         double dx = previewCenter.X - timelineCenter.X;
-        EmptyTimelineLoadingDotsTransform.X = dx;
-        if (EmptyTimelinePlaceholderTransform != null)
+        if (Math.Abs(EmptyTimelineLoadingDotsTransform.X - dx) > 0.01)
+            EmptyTimelineLoadingDotsTransform.X = dx;
+        if (Math.Abs(EmptyTimelinePlaceholderTransform.X - dx) > 0.01)
             EmptyTimelinePlaceholderTransform.X = dx;
     }
 

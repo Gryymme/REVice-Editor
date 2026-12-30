@@ -2,6 +2,31 @@
 
 REVice Editor is a native C# and WPF editor for opening, trimming, previewing, and exporting an ordered sequence of local video clips. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide adjustments and filters, and persistent History for successful video and photo saves.
 
+## Cancel, empty timeline, and Explorer Open with
+
+Main Cancel opens the existing discard confirmation whenever the timeline has a clip. Escape and the backdrop dismiss it with the timeline intact. Discard Changes clears the timeline. The pop-up uses the existing layout and animations.
+
+The empty timeline label and loading dots align to the playback landing area's center after WPF lays out both surfaces. Window restore also schedules an alignment check after layout, so the correction does not depend on an additional resize.
+
+There is no installer in this project. Build and register from PowerShell at the project root:
+
+```powershell
+dotnet build .\REViceEditor.csproj -c Release
+.\tools\Register-OpenWith.ps1
+```
+
+The script registers `HKCU\Software\Classes\REViceEditor.Video` and adds that ProgID to the `OpenWithProgids` lists for `.mp4`, `.mkv`, and `.mov`. It notifies Explorer of the change and leaves Windows' default associations intact. For a published or relocated build, run the script with `-EditorPath 'C:\path\to\REViceEditor.exe'`. To remove this registration, run `.\tools\Register-OpenWith.ps1 -Remove`. This removes the script's ProgID and three values. Explorer can also retain its own recently used entries. [Microsoft Open with registration guidance](https://learn.microsoft.com/en-us/windows/desktop/shell/how-to-include-an-application-on-the-open-with-dialog-box)
+
+Explorer invokes the quoted executable with one quoted file argument, `"<absolute path to REViceEditor.exe>" "%1"`. To launch the build directly:
+
+```powershell
+dotnet run --project .\REViceEditor.csproj -c Release --no-build -- "$PWD\obj\Explorer Verification\Space café 動画.mp4"
+```
+
+A path argument opens the file via the same candidate loader used by the picker. A path launch also makes the window visible if the saved session was minimized. No-argument launches retain the empty landing screen. REVice uses separate processes for Explorer launches. The existing replacement confirmation remains in use when choosing another video inside a populated editor.
+
+Release built with zero warnings and errors. Explorer's actual **Open with** submenu launched the Unicode and space-named MP4, MKV, and MOV fixtures into populated timelines. Process command lines confirmed the complete path in each case. Opening the MOV kept the MKV timeline in its separate window. Registration, removal, and re-registration kept the existing VLC defaults. A fresh MP4 showed the warning and survived Escape. After muting it, the warning appeared again, a backdrop click preserved the mute, and Discard Changes cleared the timeline. The maximized editor was minimized and restored without a manual resize. A local WPF check measured a center difference of 0.50 DIP in normal, maximized, restored-from-minimized and restored-down states. That check also verified a missing path produces an error while retaining the active player. The test fixtures and numeric checks are in ignored `obj/Explorer Verification/`.
+
 ## ClipClipGO handoff, playback compatibility, and opening profile
 
 ### ClipClipGO

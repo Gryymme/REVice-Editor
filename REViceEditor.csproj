@@ -10,6 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultItemExcludes>$(DefaultItemExcludes);tools/**</DefaultItemExcludes>
     <ApplicationTitle>REVice Editor</ApplicationTitle>
+    <AssemblyTitle>REVice Editor</AssemblyTitle>
     <ApplicationIcon>Assets\Branding\revice-app.ico</ApplicationIcon>
     <Version>0.1.0</Version>
   </PropertyGroup>

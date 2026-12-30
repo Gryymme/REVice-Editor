@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace REViceEditor;
@@ -25,8 +26,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        string? videoPath = e.Args.FirstOrDefault(arg => !arg.StartsWith("--", StringComparison.Ordinal));
         bool showSample = e.Args.Contains("--sample-preview", StringComparer.OrdinalIgnoreCase);
-        bool startEmpty = !showSample || e.Args.Any(arg =>
+        bool startEmpty = videoPath != null || !showSample || e.Args.Any(arg =>
             string.Equals(arg, "--empty", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(arg, "--preview=empty", StringComparison.OrdinalIgnoreCase));
 
@@ -39,9 +41,11 @@ public partial class App : Application
 
         var window = new MainWindow();
         window.ApplyStaticPreviewState(isEmpty: startEmpty);
-        window.RestoreSavedWindowState();
+        window.RestoreSavedWindowState(startVisible: videoPath != null);
         MainWindow = window;
         window.Show();
+        if (videoPath != null)
+            window.Dispatcher.InvokeAsync(() => window.OpenStartupVideo(videoPath), DispatcherPriority.Loaded);
     }
 
     protected override void OnExit(ExitEventArgs e)

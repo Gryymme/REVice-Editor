@@ -122,6 +122,7 @@ public partial class MainWindow : Window
         };
         TimelineHost.LayoutUpdated += (_, _) =>
         {
+            AlignTimelineLoadingDots();
             UpdatePlayheadOverlayLine();
             if (PlayheadTimestampBubble.IsVisible)
                 PositionTimestampBubble();
@@ -150,7 +151,6 @@ public partial class MainWindow : Window
         UpdateStatusTextBounds();
         UpdateTrimVisuals();
         UpdateCropOverlay(animate: false);
-        AlignTimelineLoadingDots();
         if (MainMenuPopupOverlay.Visibility == Visibility.Visible)
             PositionMainMenu();
         if (CancelConfirmOverlay.Visibility == Visibility.Visible)
@@ -169,7 +169,7 @@ public partial class MainWindow : Window
     private bool _restoringWindowState;
     private bool _restoreMaximizedOnUnminimize;
 
-    public void RestoreSavedWindowState()
+    public void RestoreSavedWindowState(bool startVisible = false)
     {
         try
         {
@@ -184,6 +184,7 @@ public partial class MainWindow : Window
             else if (target != WindowState.Minimized)
                 _lastNonMinimizedState = target;
 
+            if (startVisible && target == WindowState.Minimized) target = _lastNonMinimizedState;
             _restoreMaximizedOnUnminimize = target == WindowState.Minimized && _lastNonMinimizedState == WindowState.Maximized;
             WindowState = target;
             _restoringWindowState = false;
@@ -222,6 +223,8 @@ public partial class MainWindow : Window
                 _restoreMaximizedOnUnminimize = false;
             }
             SaveWindowState();
+            if (WindowState != WindowState.Minimized)
+                Dispatcher.BeginInvoke(AlignTimelineLoadingDots, DispatcherPriority.Loaded);
         }
     }
 
@@ -275,7 +278,6 @@ public partial class MainWindow : Window
         UpdateStatusTextBounds();
         UpdateTrimVisuals();
         UpdateCropOverlay(animate: false);
-        AlignTimelineLoadingDots();
         if (MainMenuPopupOverlay.Visibility == Visibility.Visible)
             PositionMainMenu();
         if (CancelConfirmOverlay.Visibility == Visibility.Visible)

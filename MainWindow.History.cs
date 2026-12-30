@@ -336,12 +336,7 @@ public partial class MainWindow
 
     private void OnCancelProjectClick(object sender, RoutedEventArgs e)
     {
-        if (HasUnsavedEdits)
-        {
-            OpenCancelConfirmPopup();
-            return;
-        }
-        ClearTimeline();
+        if (_clips.Count > 0) OpenCancelConfirmPopup();
     }
 
     private bool _isClosingCancelConfirm;
@@ -382,6 +377,7 @@ public partial class MainWindow
     private void OnDiscardChangesClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        if (_isClosingCancelConfirm || !CancelConfirmOverlay.IsVisible) return;
         CloseCancelConfirmPopup(animate: false);
         ClearTimeline();
     }

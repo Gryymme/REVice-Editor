@@ -384,24 +384,24 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Preview zoom shortcuts: '=' zoom in, '-' zoom out, '0' reset zoom & pan to fit
-        if (!ctrl && !alt && HasPreviewMedia && !IsEmptyMode &&
+        // Preview zoom shortcuts: '=' zoom in, '-' zoom out (Ctrl = exact 1% step), '0' reset zoom & pan to fit
+        if (!alt && HasPreviewMedia && !IsEmptyMode &&
             !IsAnyOverlayOpenForPreviewZoom() &&
             Keyboard.FocusedElement is not (TextBoxBase or PasswordBox))
         {
             if (e.Key is Key.OemPlus or Key.Add)
             {
                 e.Handled = true;
-                StepPreviewZoom(zoomIn: true);
+                StepPreviewZoom(zoomIn: true, fineStep: ctrl);
                 return;
             }
             if (e.Key is Key.OemMinus or Key.Subtract)
             {
                 e.Handled = true;
-                StepPreviewZoom(zoomIn: false);
+                StepPreviewZoom(zoomIn: false, fineStep: ctrl);
                 return;
             }
-            if ((e.Key is Key.D0 or Key.NumPad0) && Keyboard.Modifiers == ModifierKeys.None &&
+            if (!ctrl && (e.Key is Key.D0 or Key.NumPad0) && Keyboard.Modifiers == ModifierKeys.None &&
                 FindAncestor<Controls.RulerSlider>(Keyboard.FocusedElement as DependencyObject) == null)
             {
                 e.Handled = true;
@@ -1245,6 +1245,9 @@ public partial class MainWindow : Window
 
     private static UIElement CreateAdjustGlyph(string name)
     {
+        if (CreateCustomAdjustGlyph(name) is { } custom)
+            return custom;
+
         if (name == "EXPOSURE")
         {
             return new TextBlock

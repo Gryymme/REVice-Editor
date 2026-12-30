@@ -564,7 +564,7 @@ public partial class MainWindow
         double historyX = openWidth + HistoryPillGap;
         double historyWidth = HistoryPill.ActualWidth > 0 ? HistoryPill.ActualWidth : HistoryPillSlotWidth;
         double zoomX = historyX + historyWidth + HistoryPillGap;
-        double zoomWidth = PreviewZoomPill.ActualWidth > 0 ? PreviewZoomPill.ActualWidth : HistoryPillSlotWidth;
+        double zoomWidth = HistoryPillSlotWidth + (_zoomPillExpanded ? ZoomPillPercentExpandedWidth : 0.0);
         double gearHiddenX = historyX;
         double gearShownX = zoomX + zoomWidth + HistoryPillGap;
 

@@ -901,6 +901,8 @@ public partial class MainWindow
 
     private void OnWindowPreviewMouseDownForVolumeEdit(object sender, MouseButtonEventArgs e)
     {
+        if (_isEditingZoomPercent && !IsInsideElement(e.OriginalSource as DependencyObject, PreviewZoomPillEditHost))
+            CommitPreviewZoomPercentEdit();
         if (AudioVolumeEditHost.Visibility != Visibility.Visible) return;
         if (IsInsideElement(e.OriginalSource as DependencyObject, AudioVolumeEditHost)) return;
         // Commit valid text (or restore previous value) WITHOUT consuming the click, so the clicked control acts normally.

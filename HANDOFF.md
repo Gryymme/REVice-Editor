@@ -2,6 +2,52 @@
 
 REVice Editor is a native C# and WPF editor for trimming, previewing, and exporting local video clips and for editing one still image at a time. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide video adjustments and filters, and persistent History for successful video and photo saves.
 
+## Inline preview zoom editor, fine Ctrl steps, divider fade, and Vignette icon
+
+Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.PreviewZoom.cs`, `MainWindow.MenuAndFrame.cs`, `MainWindow.AdjustIcons.cs`, and `HANDOFF.md`.
+
+- **Clickable inline zoom editor:** Clicking `PreviewZoomPillPercentButton` opens `PreviewZoomPillEditHost` with `PreviewZoomPillTextBox` (`Width="30"`, `MaxLength="3"`) prefilled with the current zoom percentage and `%` rendered outside the input. Accepts digits only (typed and pasted) within `100–800%`. Enter or clicking away applies valid values; invalid/out-of-range values keep the previous zoom; Escape restores the previous zoom. Keeps the pill expanded while active.
+- **Divider fade:** `PreviewZoomPillDivider` fades out (`Opacity = 0.0`, `140 ms`) when the percentage or its editor is visible and fades back in (`Opacity = 1.0`, `180 ms`) in sync with pill contraction.
+- **Synchronized contraction:** `SlideGearWithZoomPill` uses the matching `180 ms` `CubicEase EaseInOut`, and `OnPreviewZoomPillSizeChanged` locks `ThemeGearTransform.X` to `PreviewZoomPill`'s live right edge + `HistoryPillGap` so the gap remains exact (`10.0 DIP`) at fit, while expanded, and after contraction.
+- **Fine zoom control:** Holding `Ctrl` with mouse wheel over the preview or `Ctrl+=` / `Ctrl+-` changes zoom by exactly `±1%` per step. Normal increments remain unchanged without `Ctrl`, timeline scrolling is untouched, and shortcuts are inactive while typing in `PreviewZoomPillTextBox`.
+- **Centered Vignette icon:** Replaced `StrokeDashArray` with 12 mathematically centered, evenly spaced `1.45×1.45` vector dots (`radius = 4.9`) inside the concentric `17×17` outer ring in `CreateVignetteIcon()`.
+
+### Build and checks run
+
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Verification (`obj/FinalPolishCheck`):** **ALL CHECKS PASSED** (14/14 assertions):
+  - Divider visible at fit (`opacity=1.00`), faded out when expanded (`opacity=0.00`), faded back in after collapse (`opacity=1.00`).
+  - `Ctrl+=` (`101.00%`, `102.00%`) and `Ctrl+wheel` down (`101.00%`).
+  - Inline editor prefilled (`'200'`), typed `'325'` applied (`325%`), invalid `'999'`, `'50'`, `'abc'` rejected (kept `325%`), Escape restored `325%`.
+  - Gap between `PreviewZoomPill` and three-dot menu exact at fit (`10.0 DIP`), while expanded (`10.0 DIP`), and after contraction (`10.0 DIP`).
+  - Visually inspected `obj/FinalPolishCheck/out/zoom_editor_dark.png` and `vignette_check.png`.
+
+## Expandable preview zoom pill and updated Adjust/Crop icons
+
+Files added/changed: `MainWindow.AdjustIcons.cs` (new), `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.PreviewZoom.cs`, `MainWindow.History.cs`, `MainWindow.Crop.cs`, and `HANDOFF.md`.
+
+### Preview zoom pill
+
+- Replaced the magnifying-glass glyphs on the top-left `PreviewZoomPill` with plain vector minus (`−`) and plus (`+`) strokes (`Path`), leaving timeline magnifying-glass zoom buttons untouched.
+- Added an expandable `PreviewZoomPillPercentHost` (`Width` `0` → `42`) with `PreviewZoomPillPercentText` between minus and plus:
+  - Zooming above fit smoothly expands the pill (`180 ms`), then fades in the live percentage (`140 ms`), sliding the three-dot menu right in lockstep.
+  - Returning to fit (`1.0x`, including pressing `0`) keeps `"100%"` visible for `2000 ms`, then fades out the number (`140 ms`) and contracts the pill (`180 ms`) while sliding the three-dot menu back left.
+  - Zooming in again during the 2-second delay cancels the pending collapse timer and displays the new percentage without flickering.
+  - Silent resets on new file open collapse immediately. Mouse wheel, `=`, `-`, `0`, toolbar buttons, and general context-menu actions share the same `_previewZoom` value and keep the brief centered preview badge.
+
+### Adjust and Crop vector icons (`MainWindow.AdjustIcons.cs`)
+
+- Redrew the 10 referenced **Adjust** glyphs and 3 referenced **Crop** transform glyphs as scalable WPF vector artwork bound to ancestor `RadioButton.Foreground` (preserving all existing frames, labels, and selection styling):
+  - **Adjust:** `HIGHLIGHTS` (striped left / solid right), `SHADOWS` (empty left / striped right), `CONTRAST` (empty left / solid right), `SATURATION` (rainbow horizontal gradient), `VIBRANCE` (vertical rainbow stripes), `TINT` (droplet with wavy liquid fill), `SHARPNESS` (solid right-angled triangle), `DEFINITION` (outlined triangle with perpendicular), `NOISE REDUCTION` (diagonal checkerboard circle), `VIGNETTE` (outer ring + inner dotted circle).
+  - **Crop:** `STRAIGHTEN` (split filled circle with horizontal extending ticks), `VERTICAL` (split vertical keystone trapezoid with extending ticks), `HORIZONTAL` (split horizontal keystone trapezoid with extending ticks).
+- Left `EXPOSURE`, `BRIGHTNESS`, `BLACK POINT`, `WARMTH`, `Mirror`, `Rotate`, `Reset`, and group-switch icons untouched.
+
+### Build and checks run
+
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Verification (`obj/IconsAndPillCheck`):** Verified collapsed fit state, smooth expansion to `42.0 DIP` showing `164%` (`opacity=1.00`), gear sliding right, `100%` hold on reset, contraction cancellation when zooming during the 2-second delay (`118%`, `w=42.0`), full fade & collapse back to `w=0.0` after delay, all 14 Adjust buttons, and all 3 Crop Transform buttons in both themes.
+- **Visual inspection:** Reviewed `obj/IconsAndPillCheck/out/adjust_dark_unselected.png`, `adjust_dark_selected.png`, `adjust_light_unselected.png`, `adjust_light_selected.png`, `crop_dark_unselected.png`, `crop_light_selected.png`, `zoom_pill_expanded_dark.png`, and `zoom_pill_expanded_light.png`.
+
 ## Preview shape, corner transitions, zoom pill, and sequenced toolbar
 
 Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.PreviewZoom.cs`, `MainWindow.History.cs`, `MainWindow.ContextMenus.cs`, `MainWindow.Crop.cs`, `MainWindow.Photo.cs`, `MainWindow.Playback.cs`, and `HANDOFF.md`.

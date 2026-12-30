@@ -28,6 +28,12 @@ public partial class MainWindow
     private double _panStartY;
     private DispatcherTimer? _previewZoomBadgeTimer;
     private bool _previewZoomBadgeShowing;
+    private DispatcherTimer? _zoomPillCollapseTimer;
+    private bool _zoomPillExpanded;
+    private int _zoomPillAnimVersion;
+    private const double ZoomPillPercentExpandedWidth = 48.0;
+    private bool _isEditingZoomPercent;
+    private double _zoomBeforeInlineEdit = 1.0;
 
     public double PreviewZoom => _previewZoom;
     public Point PreviewPan => new(_previewPanX, _previewPanY);
@@ -35,6 +41,11 @@ public partial class MainWindow
     public bool IsPreviewZoomed => _previewZoom > MinPreviewZoom + 0.001;
     public bool IsPreviewZoomBadgeVisible => PreviewZoomBadge?.Visibility == Visibility.Visible && _previewZoomBadgeShowing;
     public string PreviewZoomBadgeLabel => PreviewZoomBadgeText?.Text ?? "";
+    public bool IsPreviewZoomPillExpanded => _zoomPillExpanded;
+    public string PreviewZoomPillPercentLabel => PreviewZoomPillPercentText?.Text ?? "";
+    public double PreviewZoomPillPercentWidth => PreviewZoomPillPercentHost?.Width ?? 0;
+    public bool IsEditingPreviewZoomPercent => _isEditingZoomPercent;
+    public double PreviewZoomPillDividerOpacity => PreviewZoomPillDivider?.Opacity ?? 1.0;
 
     private bool IsAnyOverlayOpenForPreviewZoom() =>
         ExportProgressModalOverlay.Visibility == Visibility.Visible ||
@@ -55,7 +66,8 @@ public partial class MainWindow
             return;
 
         Point anchor = e.GetPosition(PreviewViewport);
-        ApplyPreviewZoomWheel(e.Delta, anchor);
+        bool fine = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        ApplyPreviewZoomWheel(e.Delta, anchor, fineStep: fine);
         e.Handled = true;
     }
 
@@ -100,18 +112,31 @@ public partial class MainWindow
         UpdatePreviewZoomButtons();
     }
 
-    public void ApplyPreviewZoomWheel(int delta, Point anchorInViewport)
+    public void ApplyPreviewZoomWheel(int delta, Point anchorInViewport, bool fineStep = false)
     {
         if (delta == 0) return;
+        if (fineStep)
+        {
+            int points = delta > 0 ? Math.Max(1, (int)Math.Round(delta / 120.0)) : Math.Min(-1, (int)Math.Round(delta / 120.0));
+            double nextPct = Math.Clamp(Math.Round(_previewZoom * 100.0) + points, MinPreviewZoom * 100.0, MaxPreviewZoom * 100.0);
+            SetPreviewZoom(nextPct / 100.0, anchorInViewport, showFeedback: true);
+            return;
+        }
         double factor = Math.Pow(PreviewZoomStepBase, delta / 120.0);
         SetPreviewZoom(_previewZoom * factor, anchorInViewport, showFeedback: true);
     }
 
-    public void StepPreviewZoom(bool zoomIn)
+    public void StepPreviewZoom(bool zoomIn, bool fineStep = false)
     {
         if (!HasPreviewMedia || IsEmptyMode) return;
-        double factor = zoomIn ? PreviewZoomStepBase : 1.0 / PreviewZoomStepBase;
         Point center = new(PreviewViewport.ActualWidth / 2.0, PreviewViewport.ActualHeight / 2.0);
+        if (fineStep)
+        {
+            double nextPct = Math.Clamp(Math.Round(_previewZoom * 100.0) + (zoomIn ? 1 : -1), MinPreviewZoom * 100.0, MaxPreviewZoom * 100.0);
+            SetPreviewZoom(nextPct / 100.0, center, showFeedback: true);
+            return;
+        }
+        double factor = zoomIn ? PreviewZoomStepBase : 1.0 / PreviewZoomStepBase;
         SetPreviewZoom(_previewZoom * factor, center, showFeedback: true);
     }
 
@@ -137,6 +162,7 @@ public partial class MainWindow
         ApplyPreviewZoomTransform();
         UpdatePreviewCursor();
         UpdatePreviewZoomButtons();
+        UpdatePreviewZoomPillPercent(isZoomed: true, showFeedback: showFeedback);
         if (showFeedback) ShowPreviewZoomBadge();
     }
 
@@ -161,7 +187,284 @@ public partial class MainWindow
             UpdatePreviewViewportClip();
         UpdatePreviewCursor();
         UpdatePreviewZoomButtons();
+        UpdatePreviewZoomPillPercent(isZoomed: false, showFeedback: showFeedback);
         if (showFeedback) ShowPreviewZoomBadge();
+    }
+
+    private void OnPreviewZoomPercentClick(object sender, RoutedEventArgs e)
+    {
+        if (!HasPreviewMedia || IsEmptyMode || !_zoomPillExpanded) return;
+        BeginPreviewZoomPercentEdit();
+    }
+
+    public void BeginPreviewZoomPercentEdit()
+    {
+        if (_isEditingZoomPercent || PreviewZoomPillEditHost == null || PreviewZoomPillTextBox == null) return;
+        _isEditingZoomPercent = true;
+        _zoomBeforeInlineEdit = _previewZoom;
+        _zoomPillCollapseTimer?.Stop();
+        SetPreviewZoomDividerOpacity(0.0, animate: true);
+        PreviewZoomPillPercentButton.Visibility = Visibility.Collapsed;
+        PreviewZoomPillTextBox.Text = $"{Math.Round(_previewZoom * 100.0):0}";
+        PreviewZoomPillEditHost.Visibility = Visibility.Visible;
+        PreviewZoomPillTextBox.Focus();
+        PreviewZoomPillTextBox.SelectAll();
+    }
+
+    public void CommitPreviewZoomPercentEdit()
+    {
+        if (!_isEditingZoomPercent || PreviewZoomPillEditHost == null || PreviewZoomPillTextBox == null) return;
+        string raw = PreviewZoomPillTextBox.Text.Trim();
+        _isEditingZoomPercent = false;
+        PreviewZoomPillEditHost.Visibility = Visibility.Collapsed;
+        PreviewZoomPillPercentButton.Visibility = Visibility.Visible;
+
+        if (TryParsePreviewZoomPercent(raw, out int pct))
+        {
+            Point center = new(PreviewViewport.ActualWidth / 2.0, PreviewViewport.ActualHeight / 2.0);
+            SetPreviewZoom(pct / 100.0, center, showFeedback: true);
+        }
+        else
+        {
+            PreviewZoomPillPercentText.Text = $"{Math.Round(_previewZoom * 100.0):0}%";
+            if (!IsPreviewZoomed)
+                StartZoomPillCollapseDelay();
+        }
+    }
+
+    public void CancelPreviewZoomPercentEdit()
+    {
+        if (!_isEditingZoomPercent || PreviewZoomPillEditHost == null) return;
+        _isEditingZoomPercent = false;
+        PreviewZoomPillEditHost.Visibility = Visibility.Collapsed;
+        PreviewZoomPillPercentButton.Visibility = Visibility.Visible;
+        Point center = new(PreviewViewport.ActualWidth / 2.0, PreviewViewport.ActualHeight / 2.0);
+        SetPreviewZoom(_zoomBeforeInlineEdit, center, showFeedback: false);
+        if (!IsPreviewZoomed)
+            StartZoomPillCollapseDelay();
+    }
+
+    private static bool TryParsePreviewZoomPercent(string text, out int percent)
+    {
+        percent = 0;
+        if (string.IsNullOrEmpty(text) || !text.All(char.IsAsciiDigit)) return false;
+        return int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out percent)
+            && percent >= (int)(MinPreviewZoom * 100) && percent <= (int)(MaxPreviewZoom * 100);
+    }
+
+    private void OnPreviewZoomTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.Text) || !e.Text.All(char.IsAsciiDigit))
+            e.Handled = true;
+    }
+
+    private void OnPreviewZoomTextPasting(object sender, DataObjectPastingEventArgs e)
+    {
+        if (!e.DataObject.GetDataPresent(DataFormats.Text))
+        {
+            e.CancelCommand();
+            return;
+        }
+        string pasted = (e.DataObject.GetData(DataFormats.Text) as string ?? "").Trim();
+        if (string.IsNullOrEmpty(pasted) || !pasted.All(char.IsAsciiDigit))
+        {
+            e.CancelCommand();
+            return;
+        }
+        if (PreviewZoomPillTextBox != null)
+        {
+            string proposed = PreviewZoomPillTextBox.Text
+                .Remove(PreviewZoomPillTextBox.SelectionStart, PreviewZoomPillTextBox.SelectionLength)
+                .Insert(PreviewZoomPillTextBox.SelectionStart, pasted);
+            if (!TryParsePreviewZoomPercent(proposed, out _))
+                e.CancelCommand();
+        }
+    }
+
+    private void OnPreviewZoomTextKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitPreviewZoomPercentEdit();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CancelPreviewZoomPercentEdit();
+            e.Handled = true;
+        }
+    }
+
+    private void OnPreviewZoomTextLostFocus(object sender, RoutedEventArgs e) => CommitPreviewZoomPercentEdit();
+
+    private void SetPreviewZoomDividerOpacity(double target, bool animate, TimeSpan? duration = null)
+    {
+        if (PreviewZoomPillDivider == null) return;
+        double cur = PreviewZoomPillDivider.Opacity;
+        PreviewZoomPillDivider.BeginAnimation(OpacityProperty, null);
+        PreviewZoomPillDivider.Opacity = cur;
+        if (!animate)
+        {
+            PreviewZoomPillDivider.Opacity = target;
+            return;
+        }
+        var ease = new CubicEase { EasingMode = target < cur ? EasingMode.EaseOut : EasingMode.EaseInOut };
+        PreviewZoomPillDivider.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(cur, target, duration ?? TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+    }
+
+    private void StartZoomPillCollapseDelay()
+    {
+        if (_isEditingZoomPercent) return;
+        if (_zoomPillCollapseTimer == null)
+        {
+            _zoomPillCollapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
+            _zoomPillCollapseTimer.Tick += (_, _) =>
+            {
+                _zoomPillCollapseTimer.Stop();
+                if (IsPreviewZoomed || _isEditingZoomPercent) return;
+                CollapsePreviewZoomPillPercent();
+            };
+        }
+        _zoomPillCollapseTimer.Stop();
+        _zoomPillCollapseTimer.Start();
+    }
+
+    private void UpdatePreviewZoomPillPercent(bool isZoomed, bool showFeedback)
+    {
+        if (PreviewZoomPillPercentHost == null || PreviewZoomPillPercentText == null) return;
+
+        string pct = $"{Math.Round(_previewZoom * 100.0):0}%";
+        PreviewZoomPillPercentText.Text = pct;
+
+        if (isZoomed)
+        {
+            _zoomPillCollapseTimer?.Stop();
+            SetPreviewZoomDividerOpacity(0.0, animate: true);
+            if (!_zoomPillExpanded)
+            {
+                _zoomPillExpanded = true;
+                int ver = ++_zoomPillAnimVersion;
+                double curW = PreviewZoomPillPercentHost.Width;
+                double curOp = PreviewZoomPillPercentText.Opacity;
+                PreviewZoomPillPercentHost.BeginAnimation(FrameworkElement.WidthProperty, null);
+                PreviewZoomPillPercentHost.Width = curW;
+                PreviewZoomPillPercentText.BeginAnimation(OpacityProperty, null);
+                PreviewZoomPillPercentText.Opacity = curOp;
+
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                var expand = new DoubleAnimation(curW, ZoomPillPercentExpandedWidth, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+                expand.Completed += (_, _) =>
+                {
+                    if (ver != _zoomPillAnimVersion || !_zoomPillExpanded) return;
+                    PreviewZoomPillPercentText.BeginAnimation(OpacityProperty,
+                        new DoubleAnimation(PreviewZoomPillPercentText.Opacity, 1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+                };
+                PreviewZoomPillPercentHost.BeginAnimation(FrameworkElement.WidthProperty, expand);
+                SlideGearWithZoomPill(ZoomPillPercentExpandedWidth, TimeSpan.FromMilliseconds(180), ease);
+            }
+            else
+            {
+                _zoomPillAnimVersion++;
+                double curW = PreviewZoomPillPercentHost.Width;
+                PreviewZoomPillPercentHost.BeginAnimation(FrameworkElement.WidthProperty, null);
+                PreviewZoomPillPercentHost.Width = ZoomPillPercentExpandedWidth;
+                if (Math.Abs(curW - ZoomPillPercentExpandedWidth) > 0.5)
+                    SlideGearWithZoomPill(ZoomPillPercentExpandedWidth, TimeSpan.FromMilliseconds(120), new CubicEase { EasingMode = EasingMode.EaseOut });
+                PreviewZoomPillPercentText.BeginAnimation(OpacityProperty, null);
+                PreviewZoomPillPercentText.Opacity = 1.0;
+            }
+            return;
+        }
+
+        if (!showFeedback)
+        {
+            _zoomPillCollapseTimer?.Stop();
+            _zoomPillAnimVersion++;
+            _zoomPillExpanded = false;
+            if (_isEditingZoomPercent) CancelPreviewZoomPercentEdit();
+            PreviewZoomPillPercentHost.BeginAnimation(FrameworkElement.WidthProperty, null);
+            PreviewZoomPillPercentHost.Width = 0;
+            PreviewZoomPillPercentText.BeginAnimation(OpacityProperty, null);
+            PreviewZoomPillPercentText.Opacity = 0;
+            SetPreviewZoomDividerOpacity(1.0, animate: false);
+            return;
+        }
+
+        SetPreviewZoomDividerOpacity(0.0, animate: true);
+        if (!_zoomPillExpanded)
+        {
+            _zoomPillExpanded = true;
+            int ver = ++_zoomPillAnimVersion;
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var expand = new DoubleAnimation(PreviewZoomPillPercentHost.Width, ZoomPillPercentExpandedWidth, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease };
+            expand.Completed += (_, _) =>
+            {
+                if (ver != _zoomPillAnimVersion || !_zoomPillExpanded) return;
+                PreviewZoomPillPercentText.BeginAnimation(OpacityProperty,
+                    new DoubleAnimation(PreviewZoomPillPercentText.Opacity, 1.0, TimeSpan.FromMilliseconds(120)) { EasingFunction = ease });
+            };
+            PreviewZoomPillPercentHost.BeginAnimation(FrameworkElement.WidthProperty, expand);
+            SlideGearWithZoomPill(ZoomPillPercentExpandedWidth, TimeSpan.FromMilliseconds(160), ease);
+        }
+        else
+        {
+            _zoomPillAnimVersion++;
+            PreviewZoomPillPercentText.BeginAnimation(OpacityProperty, null);
+            PreviewZoomPillPercentText.Opacity = 1.0;
+        }
+
+        StartZoomPillCollapseDelay();
+    }
+
+    private void CollapsePreviewZoomPillPercent()
+    {
+        if (!_zoomPillExpanded || _isEditingZoomPercent || PreviewZoomPillPercentHost == null || PreviewZoomPillPercentText == null) return;
+        _zoomPillExpanded = false;
+        int ver = ++_zoomPillAnimVersion;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        var contractDur = TimeSpan.FromMilliseconds(180);
+
+        double curOp = PreviewZoomPillPercentText.Opacity;
+        PreviewZoomPillPercentText.BeginAnimation(OpacityProperty, null);
+        PreviewZoomPillPercentText.Opacity = curOp;
+        var fadeOut = new DoubleAnimation(curOp, 0.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (ver != _zoomPillAnimVersion || _zoomPillExpanded || _isEditingZoomPercent) return;
+            double curW = PreviewZoomPillPercentHost.Width;
+            PreviewZoomPillPercentHost.BeginAnimation(FrameworkElement.WidthProperty, null);
+            PreviewZoomPillPercentHost.Width = curW;
+            PreviewZoomPillPercentHost.BeginAnimation(FrameworkElement.WidthProperty,
+                new DoubleAnimation(curW, 0.0, contractDur) { EasingFunction = ease });
+            SetPreviewZoomDividerOpacity(1.0, animate: true, duration: contractDur);
+            SlideGearWithZoomPill(0.0, contractDur, ease);
+        };
+        PreviewZoomPillPercentText.BeginAnimation(OpacityProperty, fadeOut);
+    }
+
+    private void OnPreviewZoomPillSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!_historyPillVisible || PreviewZoomPill.Visibility != Visibility.Visible || ThemeGearTransform == null)
+            return;
+        double liveX = PreviewZoomPillTransform.X + e.NewSize.Width + HistoryPillGap;
+        ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, null);
+        ThemeGearTransform.X = liveX;
+    }
+
+    private void SlideGearWithZoomPill(double targetPercentWidth, TimeSpan duration, IEasingFunction easing)
+    {
+        if (!_historyPillVisible || ThemeGearTransform == null || PreviewZoomPill == null) return;
+        double baseZoomWidth = PreviewZoomPill.ActualWidth > 0 && PreviewZoomPillPercentHost != null
+            ? Math.Max(0, PreviewZoomPill.ActualWidth - PreviewZoomPillPercentHost.ActualWidth)
+            : HistoryPillSlotWidth;
+        double targetX = PreviewZoomPillTransform.X + baseZoomWidth + targetPercentWidth + HistoryPillGap;
+
+        double curX = ThemeGearTransform.X;
+        ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, null);
+        ThemeGearTransform.X = curX;
+        ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(curX, targetX, duration) { EasingFunction = easing });
     }
 
     public void ShowPreviewZoomBadge()

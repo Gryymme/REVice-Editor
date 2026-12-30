@@ -183,6 +183,7 @@ public partial class MainWindow
             }
             else if (isEmpty)
             {
+                ResetPreviewZoom();
                 PopulatedPreviewLayer.Visibility = Visibility.Collapsed;
                 EmptyStateLayer.Visibility = Visibility.Visible;
                 EmptyTimelineLayer.Visibility = Visibility.Collapsed;

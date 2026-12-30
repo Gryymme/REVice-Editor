@@ -194,33 +194,45 @@
         <!-- ROW 1: DOMINANT CENTRAL VIDEO PREVIEW -->
         <Grid x:Name="PreviewStage"
               Grid.Row="1"
-              Margin="24,6,24,10">
+              Margin="24,6,24,10"
+              PreviewMouseWheel="OnPreviewStageMouseWheel">
 
             <Border x:Name="PopulatedPreviewLayer"
                     Background="{DynamicResource Brush.VideoFrameBg}"
                     CornerRadius="12"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">
-                <Grid>
-                    <Grid x:Name="PreviewFilterHost" ClipToBounds="True">
-                        <Grid x:Name="PreviewMediaHost" Background="Transparent" ClipToBounds="True"
-                              SizeChanged="OnCropPreviewSurfaceSizeChanged">
-                            <Image x:Name="SamplePreviewImage"
-                                   Stretch="Uniform"
-                                   RenderOptions.BitmapScalingMode="HighQuality"
-                                   AutomationProperties.Name="Video preview frame" />
-                            <Canvas x:Name="AdjustedPreviewLayer" Panel.ZIndex="1" IsHitTestVisible="False">
-                                <Image x:Name="AdjustedPreviewImage" Visibility="Collapsed" Stretch="Uniform"
-                                       Width="{Binding ActualWidth, ElementName=AdjustedPreviewLayer}"
-                                       Height="{Binding ActualHeight, ElementName=AdjustedPreviewLayer}"
-                                       AutomationProperties.Name="Adjusted paused video frame" />
-                            </Canvas>
+                <Grid x:Name="PreviewViewport"
+                      ClipToBounds="True"
+                      SizeChanged="OnPreviewViewportSizeChanged">
+                    <Grid x:Name="PreviewContentTransformHost"
+                          RenderTransformOrigin="0,0">
+                        <Grid.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="PreviewZoomScale" ScaleX="1" ScaleY="1" />
+                                <TranslateTransform x:Name="PreviewZoomTranslate" X="0" Y="0" />
+                            </TransformGroup>
+                        </Grid.RenderTransform>
+                        <Grid x:Name="PreviewFilterHost" ClipToBounds="True">
+                            <Grid x:Name="PreviewMediaHost" Background="Transparent" ClipToBounds="True"
+                                  SizeChanged="OnCropPreviewSurfaceSizeChanged">
+                                <Image x:Name="SamplePreviewImage"
+                                       Stretch="Uniform"
+                                       RenderOptions.BitmapScalingMode="HighQuality"
+                                       AutomationProperties.Name="Video preview frame" />
+                                <Canvas x:Name="AdjustedPreviewLayer" Panel.ZIndex="1" IsHitTestVisible="False">
+                                    <Image x:Name="AdjustedPreviewImage" Visibility="Collapsed" Stretch="Uniform"
+                                           Width="{Binding ActualWidth, ElementName=AdjustedPreviewLayer}"
+                                           Height="{Binding ActualHeight, ElementName=AdjustedPreviewLayer}"
+                                           AutomationProperties.Name="Adjusted paused video frame" />
+                                </Canvas>
+                            </Grid>
                         </Grid>
+                        <Canvas x:Name="CapturedPhotoLayer" Panel.ZIndex="4" IsHitTestVisible="False"
+                                Visibility="Collapsed" Background="{DynamicResource Brush.VideoFrameBg}">
+                            <Image x:Name="CapturedPhotoPreview" Stretch="Fill" />
+                        </Canvas>
                     </Grid>
-                    <Canvas x:Name="CapturedPhotoLayer" Panel.ZIndex="4" IsHitTestVisible="False"
-                            Visibility="Collapsed" Background="{DynamicResource Brush.VideoFrameBg}">
-                        <Image x:Name="CapturedPhotoPreview" Stretch="Fill" />
-                    </Canvas>
                     <!-- Apple Photos–style crop rectangle overlay (visible on paused preview in Crop aspect-ratio group) -->
                     <Canvas x:Name="CropPreviewOverlay"
                             Panel.ZIndex="3"

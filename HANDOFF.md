@@ -2,6 +2,30 @@
 
 REVice Editor is a native C# and WPF editor for trimming, previewing, and exporting local video clips and for editing one still image at a time. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide video adjustments and filters, and persistent History for successful video and photo saves.
 
+## Preview mouse-wheel zoom
+
+Files added/changed: `MainWindow.PreviewZoom.cs` (new), `MainWindow.xaml`, `MainWindow.Crop.cs`, `MainWindow.Photo.cs`, `MainWindow.Playback.cs`, `MainWindow.EditorMode.cs`, and `HANDOFF.md`.
+
+- `PreviewStage.PreviewMouseWheel` (`OnPreviewStageMouseWheel`) zooms the shared photo/video preview directly with no `Ctrl` key required (scroll up zooms in, scroll down zooms out; step base `1.18` per 120-delta notch). Does nothing in empty mode or when an overlay/menu is open. Leaves `TimelineScrollViewer` untouched because it lives outside `PreviewStage`.
+- Enlarged media (`PreviewContentTransformHost` wrapping `PreviewFilterHost` and `CapturedPhotoLayer`) is clamped between fit-to-preview (`MinPreviewZoom = 1.0`) and `MaxPreviewZoom = 8.0`, anchored on the pointer position in `PreviewViewport`, clamped to prevent empty edge gaps, and clipped to the rounded preview viewport (`RectangleGeometry` with radius `12`).
+- `PreviewViewport.SizeChanged` scales pan proportionally and re-clamps to the new viewport bounds while preserving zoom level.
+- Zoom resets to fit (`1.0x`, `(0, 0)`) when a new photo is presented (`PresentPhoto`), when a new non-append video project opens (`OnPreviewClipOpened`), and when returning to `EditorMode.Empty`.
+- `CropPreviewOverlay` stays outside `PreviewContentTransformHost` so handles and guides remain crisp at constant physical size while `CropImageBounds()` transforms displayed media bounds via `ApplyPreviewZoomToRect(...)`. Corner handles stay un-clamped when zoomed so they stay locked to zoomed media corners and clip naturally; pointer input in `CropPointer()` maps directly to source-normalized coordinates.
+- Preview zoom never mutates `CurrentCrop`, `PhotoDocument.SaveAsync`, video export framing, or `CaptureVideoFrameAsync` (which captures `PreviewFilterHost` in its own un-transformed local coordinate space).
+
+### Verification run
+
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Photo & video STA checks (`obj/PreviewZoomCheck`):** Ran against generated grid photos (`grid-photo-1.png` 1200×800, `grid-photo-2.png` 900×900) and `obj/PlaybackFixtures/test-720p.mp4` — **ALL CHECKS PASSED**:
+  - Empty mode ignores scroll wheel (`PreviewZoom == 1.0`, event unhandled).
+  - Photo center zoom anchoring (`1.94x`, drift `0.000 DIP`), top-left edge pan clamp (`2.70x`), upper limit clamp (`8.00x`).
+  - Window resize (`1120×760` → `860×620` → `1120×760`) preserves `8.00x` zoom and re-clamps pan cleanly (`362×241` viewport).
+  - Photo crop overlay `CropFrameBorder` aligns exactly with zoomed `CropImageBounds`, viewport clip is active, and 50 DIP screen drag at `2.5x` scales source delta inversely (`dw1 = 0.087`, `dw2.5 = 0.035`).
+  - `PhotoDocument.SaveAsync` produces byte-identical output for the same `CropState` regardless of zoom.
+  - Scroll down returns photo to fit (`1.0x`, `(0, 0)`); opening a second photo resets zoom to fit.
+  - Opening video resets zoom to fit; video center zoom anchoring (`2.29x`) and pan clamp verified; video crop overlay alignment verified; `CaptureVideoFrameAsync` dimensions unchanged (`677×381`) between `2.29x` and `1.0x`; `TimelineScrollViewer` confirmed outside `PreviewStage`.
+  - Visually inspected `obj/PreviewZoomCheck/out/photo_zoom_crop.png` and `obj/PreviewZoomCheck/out/video_zoom_crop.png`.
+
 ## Quick photo editing
 
 The existing Antigravity Empty, Image, and Video layout now opens and edits real images. The picker and drop both enter `RequestOpen`. Supported video extensions continue into the video loader. Other local files go to the Windows image decoder. Replacing an active edit uses the existing confirmation and only commits after the candidate can be previewed. Drop a replacement onto the preview. **Add Video** still takes video files. In image mode, the preview shares the existing Adjust, Filters, Crop, rulers, handles, and undo/redo. Playback, timeline and audio controls are unavailable, and **Save Video Frame as Photo** is disabled.

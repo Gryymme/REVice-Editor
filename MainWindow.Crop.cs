@@ -1096,7 +1096,8 @@ public partial class MainWindow
         if (show) UpdatePreviewCropOverlay();
     }
 
-    private Rect CropImageBounds() => UniformImageBounds(CropPreviewOverlay.ActualWidth, CropPreviewOverlay.ActualHeight, DisplayCropAspect);
+    private Rect CropImageBounds() =>
+        ApplyPreviewZoomToRect(UniformImageBounds(CropPreviewOverlay.ActualWidth, CropPreviewOverlay.ActualHeight, DisplayCropAspect));
 
     private static Rect UniformImageBounds(double width, double height, double aspect)
     {
@@ -1124,19 +1125,26 @@ public partial class MainWindow
         CropFrameBorder.Width = rectW;
         CropFrameBorder.Height = rectH;
 
-        // Position corner grip thumbs flush with corners (clamped inside overlay so grips never clip)
+        // Position corner grip thumbs flush with corners (clamped inside overlay at fit zoom so grips never clip;
+        // un-clamped when zoomed so grips stay locked to the actual zoomed media corners and clip naturally).
         const double gripSize = 22;
-        Canvas.SetLeft(CropHandleTopLeft, Math.Clamp(left - 2, 0, Math.Max(0, w - gripSize)));
-        Canvas.SetTop(CropHandleTopLeft, Math.Clamp(top - 2, 0, Math.Max(0, h - gripSize)));
+        bool isZoomed = _previewZoom > MinPreviewZoom + 0.001;
+        double tlLeft = left - 2, tlTop = top - 2;
+        double trLeft = left + rectW - gripSize + 2, trTop = top - 2;
+        double blLeft = left - 2, blTop = top + rectH - gripSize + 2;
+        double brLeft = left + rectW - gripSize + 2, brTop = top + rectH - gripSize + 2;
 
-        Canvas.SetLeft(CropHandleTopRight, Math.Clamp(left + rectW - gripSize + 2, 0, Math.Max(0, w - gripSize)));
-        Canvas.SetTop(CropHandleTopRight, Math.Clamp(top - 2, 0, Math.Max(0, h - gripSize)));
+        Canvas.SetLeft(CropHandleTopLeft, isZoomed ? tlLeft : Math.Clamp(tlLeft, 0, Math.Max(0, w - gripSize)));
+        Canvas.SetTop(CropHandleTopLeft, isZoomed ? tlTop : Math.Clamp(tlTop, 0, Math.Max(0, h - gripSize)));
 
-        Canvas.SetLeft(CropHandleBottomLeft, Math.Clamp(left - 2, 0, Math.Max(0, w - gripSize)));
-        Canvas.SetTop(CropHandleBottomLeft, Math.Clamp(top + rectH - gripSize + 2, 0, Math.Max(0, h - gripSize)));
+        Canvas.SetLeft(CropHandleTopRight, isZoomed ? trLeft : Math.Clamp(trLeft, 0, Math.Max(0, w - gripSize)));
+        Canvas.SetTop(CropHandleTopRight, isZoomed ? trTop : Math.Clamp(trTop, 0, Math.Max(0, h - gripSize)));
 
-        Canvas.SetLeft(CropHandleBottomRight, Math.Clamp(left + rectW - gripSize + 2, 0, Math.Max(0, w - gripSize)));
-        Canvas.SetTop(CropHandleBottomRight, Math.Clamp(top + rectH - gripSize + 2, 0, Math.Max(0, h - gripSize)));
+        Canvas.SetLeft(CropHandleBottomLeft, isZoomed ? blLeft : Math.Clamp(blLeft, 0, Math.Max(0, w - gripSize)));
+        Canvas.SetTop(CropHandleBottomLeft, isZoomed ? blTop : Math.Clamp(blTop, 0, Math.Max(0, h - gripSize)));
+
+        Canvas.SetLeft(CropHandleBottomRight, isZoomed ? brLeft : Math.Clamp(brLeft, 0, Math.Max(0, w - gripSize)));
+        Canvas.SetTop(CropHandleBottomRight, isZoomed ? brTop : Math.Clamp(brTop, 0, Math.Max(0, h - gripSize)));
 
         // Position 4 midpoint edge grips centered on each edge
         const double hGripW = 28, hGripH = 12;

@@ -75,6 +75,7 @@ public partial class MainWindow
         _photo = photo;
         _photoCrop = crop;
         _showCropPlaybackFrame = false;
+        ResetPreviewZoom();
         SetFilterSampleTiles(false);
         SetEditorMode(EditorMode.Image, photo.Preview, photo.Path);
         RefreshDefaultExportName();

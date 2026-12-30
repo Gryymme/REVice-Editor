@@ -436,6 +436,7 @@ public partial class MainWindow
         _playbackItem = item;
 
         clip.View.Visibility = Visibility.Visible;
+        ResetPreviewZoom();
         ApplyStaticPreviewState(isEmpty: false);
         SetValue(IsInitialVideoLoadingPropertyKey, false);
         _appendCandidate = false;

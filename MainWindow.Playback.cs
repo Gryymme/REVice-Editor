@@ -438,6 +438,7 @@ public partial class MainWindow
         clip.View.Visibility = Visibility.Visible;
         ResetPreviewZoom();
         ApplyStaticPreviewState(isEmpty: false);
+        UpdatePreviewBoxSize();
         SetValue(IsInitialVideoLoadingPropertyKey, false);
         _appendCandidate = false;
         UpdateVideoLoadingLock();

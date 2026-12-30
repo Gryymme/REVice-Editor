@@ -128,6 +128,53 @@
                         </Button>
                     </StackPanel>
                 </Border>
+                <Border x:Name="PreviewZoomPill"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Height="34"
+                        CornerRadius="17"
+                        Background="{DynamicResource Brush.OpenPillBg}"
+                        BorderBrush="{DynamicResource Brush.OpenPillBorder}"
+                        BorderThickness="1"
+                        Padding="2,0"
+                        Opacity="0"
+                        IsHitTestVisible="False"
+                        IsEnabled="False"
+                        Visibility="Collapsed">
+                    <Border.Effect>
+                        <BlurEffect x:Name="PreviewZoomPillBlur" Radius="8" />
+                    </Border.Effect>
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="PreviewZoomPillTransform" X="0" />
+                    </Border.RenderTransform>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="PreviewZoomOutButton"
+                                Style="{StaticResource Button.HistoryIcon}"
+                                Click="OnPreviewZoomOutClick"
+                                IsEnabled="False"
+                                ToolTip="Zoom-Out (-)"
+                                AutomationProperties.Name="Zoom-Out">
+                            <TextBlock Text="&#xE71F;"
+                                       Style="{StaticResource Text.IconGlyph}"
+                                       FontSize="12.5" />
+                        </Button>
+                        <Border Width="1"
+                                Height="16"
+                                Margin="1,0"
+                                VerticalAlignment="Center"
+                                Background="{DynamicResource Brush.OpenPillBorder}" />
+                        <Button x:Name="PreviewZoomInButton"
+                                Style="{StaticResource Button.HistoryIcon}"
+                                Click="OnPreviewZoomInClick"
+                                IsEnabled="False"
+                                ToolTip="Zoom-In (=)"
+                                AutomationProperties.Name="Zoom-In">
+                            <TextBlock Text="&#xE8A3;"
+                                       Style="{StaticResource Text.IconGlyph}"
+                                       FontSize="12.5" />
+                        </Button>
+                    </StackPanel>
+                </Border>
                 <Button x:Name="ThemeToggleButton"
                         Style="{StaticResource Button.GearIcon}"
                         HorizontalAlignment="Left"
@@ -195,16 +242,22 @@
         <Grid x:Name="PreviewStage"
               Grid.Row="1"
               Margin="24,6,24,10"
+              SizeChanged="OnPreviewStageSizeChanged"
               PreviewMouseWheel="OnPreviewStageMouseWheel">
 
             <Border x:Name="PopulatedPreviewLayer"
                     Background="{DynamicResource Brush.VideoFrameBg}"
-                    CornerRadius="12"
+                    CornerRadius="0"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">
                 <Grid x:Name="PreviewViewport"
                       ClipToBounds="True"
-                      SizeChanged="OnPreviewViewportSizeChanged">
+                      SizeChanged="OnPreviewViewportSizeChanged"
+                      PreviewMouseLeftButtonDown="OnPreviewViewportMouseLeftButtonDown"
+                      PreviewMouseMove="OnPreviewViewportMouseMove"
+                      PreviewMouseLeftButtonUp="OnPreviewViewportMouseLeftButtonUp"
+                      LostMouseCapture="OnPreviewViewportLostMouseCapture"
+                      MouseLeave="OnPreviewViewportMouseLeave">
                     <Grid x:Name="PreviewContentTransformHost"
                           RenderTransformOrigin="0,0">
                         <Grid.RenderTransform>
@@ -373,6 +426,29 @@
                             </Thumb.Template>
                         </Thumb>
                     </Canvas>
+                    <!-- Centered transient preview zoom percentage pill (never intercepts clicks or affects exports/saved frames) -->
+                    <Border x:Name="PreviewZoomBadge"
+                            Panel.ZIndex="8"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed"
+                            Opacity="0"
+                            CornerRadius="12"
+                            Background="#CC14161A"
+                            BorderBrush="#33FFFFFF"
+                            BorderThickness="1"
+                            Padding="10,4"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="PreviewZoomBadgeTransform" Y="0" />
+                        </Border.RenderTransform>
+                        <TextBlock x:Name="PreviewZoomBadgeText"
+                                   Text="100%"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="#FFFFFFFF"
+                                   Typography.NumeralAlignment="Tabular" />
+                    </Border>
                 </Grid>
             </Border>
 

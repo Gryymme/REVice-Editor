@@ -384,6 +384,32 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Preview zoom shortcuts: '=' zoom in, '-' zoom out, '0' reset zoom & pan to fit
+        if (!ctrl && !alt && HasPreviewMedia && !IsEmptyMode &&
+            !IsAnyOverlayOpenForPreviewZoom() &&
+            Keyboard.FocusedElement is not (TextBoxBase or PasswordBox))
+        {
+            if (e.Key is Key.OemPlus or Key.Add)
+            {
+                e.Handled = true;
+                StepPreviewZoom(zoomIn: true);
+                return;
+            }
+            if (e.Key is Key.OemMinus or Key.Subtract)
+            {
+                e.Handled = true;
+                StepPreviewZoom(zoomIn: false);
+                return;
+            }
+            if ((e.Key is Key.D0 or Key.NumPad0) && Keyboard.Modifiers == ModifierKeys.None &&
+                FindAncestor<Controls.RulerSlider>(Keyboard.FocusedElement as DependencyObject) == null)
+            {
+                e.Handled = true;
+                ResetPreviewZoom(showFeedback: true);
+                return;
+            }
+        }
+
         if (e.Key == Key.Escape)
         {
             // While exporting, Esc MUST NOT dismiss the progress pop-up or cancel anything.
@@ -1500,10 +1526,11 @@ public partial class MainWindow : Window
         double openWidth = OpenVideoButton.ActualWidth > 0 ? OpenVideoButton.ActualWidth : OpenVideoButton.DesiredSize.Width;
         if (openWidth <= 0) openWidth = 104.0;
         double pillWidth = HistoryPill.ActualWidth > 0 ? HistoryPill.ActualWidth : HistoryPillSlotWidth;
+        double zoomPillWidth = PreviewZoomPill?.ActualWidth > 0 ? PreviewZoomPill.ActualWidth : HistoryPillSlotWidth;
         double gearWidth = ThemeToggleButton.ActualWidth > 0 ? ThemeToggleButton.ActualWidth : 34.0;
 
         double leftEdge = _historyPillVisible
-            ? openWidth + HistoryPillGap + pillWidth + HistoryPillGap + gearWidth
+            ? openWidth + HistoryPillGap + pillWidth + HistoryPillGap + zoomPillWidth + HistoryPillGap + gearWidth
             : openWidth + HistoryPillGap + gearWidth;
         double rightEdge = TopRightButtons.ActualWidth > 0 ? TopRightButtons.ActualWidth : TopRightButtons.DesiredSize.Width;
         if (rightEdge <= 0) rightEdge = 170.0;

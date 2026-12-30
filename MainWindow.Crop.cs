@@ -900,6 +900,7 @@ public partial class MainWindow
         var vertical = crop.SwapsAxes ? VerticalAlignment.Stretch : VerticalAlignment.Center;
         PopulatedPreviewLayer.HorizontalAlignment = horizontal;
         PopulatedPreviewLayer.VerticalAlignment = vertical;
+        UpdatePreviewBoxSize();
         if (ShowCropCanvas && !showRetainedFrame) crop = crop with { Region = CropRegion.Full };
         if (!HasPreviewMedia || !crop.IsEdited)
         {

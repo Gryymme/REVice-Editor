@@ -551,58 +551,116 @@ public partial class MainWindow
         SetPreviewStatus("");
     }
 
+    private int _toolbarAnimVersion;
+
     private void OnOpenVideoButtonSizeChanged(object sender, SizeChangedEventArgs e) => UpdateHistoryPillLayout(animate: false);
 
     private void UpdateHistoryPillLayout(bool animate)
     {
-        if (HistoryPill == null || ThemeToggleButton == null || OpenVideoButton == null) return;
+        if (HistoryPill == null || PreviewZoomPill == null || ThemeToggleButton == null || OpenVideoButton == null) return;
         double openWidth = OpenVideoButton.ActualWidth > 0 ? OpenVideoButton.ActualWidth : OpenVideoButton.DesiredSize.Width;
         if (openWidth <= 0) openWidth = 104.0;
 
-        double pillX = openWidth + HistoryPillGap;
-        double pillWidth = HistoryPill.ActualWidth > 0 ? HistoryPill.ActualWidth : HistoryPillSlotWidth;
-        double gearHiddenX = pillX;
-        double gearShownX = pillX + pillWidth + HistoryPillGap;
+        double historyX = openWidth + HistoryPillGap;
+        double historyWidth = HistoryPill.ActualWidth > 0 ? HistoryPill.ActualWidth : HistoryPillSlotWidth;
+        double zoomX = historyX + historyWidth + HistoryPillGap;
+        double zoomWidth = PreviewZoomPill.ActualWidth > 0 ? PreviewZoomPill.ActualWidth : HistoryPillSlotWidth;
+        double gearHiddenX = historyX;
+        double gearShownX = zoomX + zoomWidth + HistoryPillGap;
 
-        HistoryPillTransform.X = pillX;
+        HistoryPillTransform.X = historyX;
+        PreviewZoomPillTransform.X = zoomX;
         double targetGearX = _historyPillVisible ? gearShownX : gearHiddenX;
         UpdateStatusTextBounds();
 
+        int version = ++_toolbarAnimVersion;
+
+        void StopToolbarAnimations()
+        {
+            double curGearX = ThemeGearTransform.X;
+            double curHistOp = HistoryPill.Opacity;
+            double curHistRad = HistoryPillBlur.Radius;
+            double curZoomOp = PreviewZoomPill.Opacity;
+            double curZoomRad = PreviewZoomPillBlur.Radius;
+            ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            ThemeGearTransform.X = curGearX;
+            HistoryPill.BeginAnimation(OpacityProperty, null);
+            HistoryPill.Opacity = curHistOp;
+            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, null);
+            HistoryPillBlur.Radius = curHistRad;
+            PreviewZoomPill.BeginAnimation(OpacityProperty, null);
+            PreviewZoomPill.Opacity = curZoomOp;
+            PreviewZoomPillBlur.BeginAnimation(BlurEffect.RadiusProperty, null);
+            PreviewZoomPillBlur.Radius = curZoomRad;
+        }
+
+        void SetPillsInteractive(bool enabled)
+        {
+            HistoryPill.IsHitTestVisible = enabled;
+            HistoryPill.IsEnabled = enabled;
+            PreviewZoomPill.IsHitTestVisible = enabled;
+            PreviewZoomPill.IsEnabled = enabled;
+            if (enabled) UpdatePreviewZoomButtons();
+        }
+
         if (!animate)
         {
-            ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            HistoryPill.BeginAnimation(OpacityProperty, null);
-            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, null);
+            StopToolbarAnimations();
             ThemeGearTransform.X = targetGearX;
-            HistoryPill.Opacity = _historyPillVisible ? 1.0 : 0.0;
-            HistoryPillBlur.Radius = _historyPillVisible ? 0.0 : 8.0;
-            HistoryPill.IsHitTestVisible = _historyPillVisible;
-            HistoryPill.Visibility = _historyPillVisible ? Visibility.Visible : Visibility.Collapsed;
+            double op = _historyPillVisible ? 1.0 : 0.0;
+            double rad = _historyPillVisible ? 0.0 : 8.0;
+            Visibility vis = _historyPillVisible ? Visibility.Visible : Visibility.Collapsed;
+            HistoryPill.Opacity = op;
+            HistoryPillBlur.Radius = rad;
+            HistoryPill.Visibility = vis;
+            PreviewZoomPill.Opacity = op;
+            PreviewZoomPillBlur.Radius = rad;
+            PreviewZoomPill.Visibility = vis;
+            SetPillsInteractive(_historyPillVisible);
             return;
         }
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         var dur = TimeSpan.FromMilliseconds(220);
-        ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(targetGearX, dur) { EasingFunction = ease });
+        StopToolbarAnimations();
 
         if (_historyPillVisible)
         {
-            HistoryPill.Visibility = Visibility.Visible;
-            HistoryPill.IsHitTestVisible = true;
-            HistoryPill.BeginAnimation(OpacityProperty, new DoubleAnimation(HistoryPill.Opacity, 1.0, dur) { EasingFunction = ease });
-            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(HistoryPillBlur.Radius, 0.0, dur) { EasingFunction = ease });
+            // Stage 1: slide three-dot menu right to make room for both pills.
+            SetPillsInteractive(false);
+            var slide = new DoubleAnimation(targetGearX, dur) { EasingFunction = ease };
+            slide.Completed += (_, _) =>
+            {
+                if (version != _toolbarAnimVersion || !_historyPillVisible) return;
+                // Stage 2: once arrived, fade/unblur both pills in together.
+                HistoryPill.Visibility = Visibility.Visible;
+                PreviewZoomPill.Visibility = Visibility.Visible;
+                SetPillsInteractive(true);
+                HistoryPill.BeginAnimation(OpacityProperty, new DoubleAnimation(HistoryPill.Opacity, 1.0, dur) { EasingFunction = ease });
+                HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(HistoryPillBlur.Radius, 0.0, dur) { EasingFunction = ease });
+                PreviewZoomPill.BeginAnimation(OpacityProperty, new DoubleAnimation(PreviewZoomPill.Opacity, 1.0, dur) { EasingFunction = ease });
+                PreviewZoomPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(PreviewZoomPillBlur.Radius, 0.0, dur) { EasingFunction = ease });
+            };
+            ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, slide);
         }
         else
         {
-            HistoryPill.IsHitTestVisible = false;
-            var fade = new DoubleAnimation(HistoryPill.Opacity, 0.0, dur) { EasingFunction = ease };
+            // Stage 1: disable & fade out both pills first.
+            SetPillsInteractive(false);
+            var fade = new DoubleAnimation(HistoryPill.Opacity, 0.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
+            var fadeZoom = new DoubleAnimation(PreviewZoomPill.Opacity, 0.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease };
             fade.Completed += (_, _) =>
             {
-                if (!_historyPillVisible)
-                    HistoryPill.Visibility = Visibility.Collapsed;
+                if (version != _toolbarAnimVersion || _historyPillVisible) return;
+                HistoryPill.Visibility = Visibility.Collapsed;
+                PreviewZoomPill.Visibility = Visibility.Collapsed;
+                // Stage 2: once fully gone, slide three-dot menu left beside Open file.
+                ThemeGearTransform.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(targetGearX, dur) { EasingFunction = ease });
             };
             HistoryPill.BeginAnimation(OpacityProperty, fade);
-            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(HistoryPillBlur.Radius, 8.0, dur) { EasingFunction = ease });
+            HistoryPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(HistoryPillBlur.Radius, 8.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+            PreviewZoomPill.BeginAnimation(OpacityProperty, fadeZoom);
+            PreviewZoomPillBlur.BeginAnimation(BlurEffect.RadiusProperty, new DoubleAnimation(PreviewZoomPillBlur.Radius, 8.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
         }
     }
 

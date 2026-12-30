@@ -2,6 +2,90 @@
 
 REVice Editor is a native C# and WPF editor for trimming, previewing, and exporting local video clips and for editing one still image at a time. The current implementation includes per-clip trims, crop geometry, and speed, Undo/Redo, generated thumbnails, audio processing, project-wide video adjustments and filters, and persistent History for successful video and photo saves.
 
+## Preview shape, corner transitions, zoom pill, and sequenced toolbar
+
+Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.PreviewZoom.cs`, `MainWindow.History.cs`, `MainWindow.ContextMenus.cs`, `MainWindow.Crop.cs`, `MainWindow.Photo.cs`, `MainWindow.Playback.cs`, and `HANDOFF.md`.
+
+### Preview shape, corners, and centered zoom percentage
+
+- `UpdatePreviewBoxSize()` sizes `PreviewViewport` inside `PreviewStage` to the active media's display aspect ratio (`SourceCropAspect`, swapped when rotated 90°/270°). Square, portrait, and landscape files keep their exact box proportions at fit and while zoomed/panned.
+- `UpdatePreviewViewportClip()` uses sharp corners (`CornerRadius = 0`) at fit (`1.0x`) and rounded corners (`CornerRadius = 12`) above fit, clipping enlarged media to the rounded edges and restoring sharp corners on return to fit.
+- Moved `PreviewZoomBadge` to the center of `PreviewViewport` (still outside `PreviewContentTransformHost` and `PreviewFilterHost`, non-hit-testable, excluded from saves/exports). Triggered by mouse wheel, `=`, `-`, `0`, toolbar Zoom-Out/Zoom-In buttons, and general right-click menu Zoom-In/Zoom-Out actions, reusing the existing fade animation and flicker-free hold timer.
+
+### Preview zoom controls and context menu
+
+- Added joined `PreviewZoomPill` (`PreviewZoomOutButton` `\uE71F`, `PreviewZoomInButton` `\uE8A3`) between `HistoryPill` and `ThemeToggleButton` with tooltips and accessible names (`Zoom-Out` / `Zoom-In`). Visible only when a photo or video is open; both buttons use the existing `[1.0, 8.0]` preview zoom limits.
+- Added `Zoom-In` and `Zoom-Out` directly below `Open a Different File` and before `Undo Changes` in `ShowGeneralContextMenu`, reusing the same icons and preview zoom commands. Timeline's own menu zoom items remain separate.
+- Updated `UpdateStatusTextBounds()` to account for both `HistoryPill` and `PreviewZoomPill`.
+
+### Sequenced top-left toolbar transitions
+
+- `UpdateHistoryPillLayout` uses a monotonically incremented `_toolbarAnimVersion` and captures current animated values inside `StopToolbarAnimations()` so rapid open/clear actions settle cleanly without snapping back to stale base values:
+  - **Opening:** Three-dot menu slides right first; once it arrives, both `HistoryPill` and `PreviewZoomPill` become visible/enabled and fade/unblur in together.
+  - **Clearing:** Both pills immediately leave click/focus order (`IsHitTestVisible = false`, `IsEnabled = false`) and fade/blur out first; once collapsed, the three-dot menu slides left beside `Open file`.
+
+### Build and checks run
+
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)** (also updated `bin\Release\net8.0-windows\REViceEditor.exe` with the cleaned taskbar icon).
+- **Verification (`obj/PreviewRefineCheck`):** **ALL CHECKS PASSED** (29/29 assertions):
+  - Empty state hides and disables both pills.
+  - Toolbar open Stage 1 slides gear right before pills fade in; Stage 2 shows both pills (`103 -> 273`).
+  - **Square (`800×800`), Portrait (`600×900`), Landscape (`1200×675`):** exact fit & zoomed box aspect ratios (`1.000`, `0.667`, `1.777`), sharp corners at fit (`r=0`), rounded corners when zoomed (`r=12`), `Zoom-Out` disabled at fit and enabled when zoomed, centered badge shows `139%` on `+` clicks and `100%` on reset.
+  - General context menu order confirmed: `[Open a Different File, Zoom-In, Zoom-Out, Undo Changes, Redo Changes, Save Video Frame as Photo]`.
+  - Toolbar close Stage 1 disables and fades out both pills while gear stays right; Stage 2 collapses both pills and returns gear to `103`.
+  - Visually inspected `obj/PreviewRefineCheck/out/square_fit.png`, `square_zoom.png`, `portrait_zoom.png`, and `landscape_zoom.png`.
+
+## Preview zoom percentage feedback and clean taskbar icon
+
+Files changed: `MainWindow.xaml`, `MainWindow.xaml.cs`, `MainWindow.PreviewZoom.cs`, `Assets/Branding/revice-logo.png`, `Assets/Branding/revice-app.ico`, and `HANDOFF.md`.
+
+### Preview zoom feedback
+
+- Added a transient non-hit-testable `PreviewZoomBadge` pill near the top center of `PreviewStage` (outside `PreviewContentTransformHost` and `PreviewFilterHost`, so it never shifts layout, intercepts clicks, or appears in saved frames or exports).
+- Displays the rounded zoom percentage (`100%` at fit) whenever the user zooms with the mouse wheel, presses `=` or `-`, or presses `0` to reset. Opening a new file resets zoom silently without showing the badge.
+- Styled as a dark translucent pill (`#CC14161A`, border `#33FFFFFF`, white tabular numerals) for readability over both light and dark footage.
+- Animates in with a quick fade (`120 ms`) and subtle upward slide (`+6` → `0` over `140 ms`), holds `900 ms`, and fades out smoothly (`220 ms`). Repeated zoom inputs update the existing pill text and restart its hold timer without flickering.
+
+### Taskbar icon cleanup
+
+- Inspected the previous `Assets/Branding/revice-app.ico` and found stray white-ish pixels (`24×24: 1`, `64×64: 1`, `128×128: 2`, `256×256: 2`) causing the white dot visible on the dark taskbar screenshot.
+- Regenerated `Assets/Branding/revice-logo.png` (`512×512`, `113,114` bytes) and `Assets/Branding/revice-app.ico` (`63,216` bytes, 7 frames: `16, 24, 32, 48, 64, 128, 256`) using smoothstep white-background removal, isolated speck removal, edge color bleed from solid interior pixels, and premultiplied area-average downsampling.
+- Verified `whiteishPixels = 0` across all 7 icon sizes.
+
+### Build and checks run
+
+- **Release build:** Compiled cleanly with **0 Warning(s), 0 Error(s)** to `obj/VerifyRelease/` (`REViceEditor.exe`, `215,552` bytes). Overwriting `bin\Release\net8.0-windows\REViceEditor.exe` was blocked by `MSB3021` because an already-running `REViceEditor.exe` instance held a file lock; close it and re-run `dotnet build REViceEditor.csproj -c Release --no-restore` to update `bin\Release\`.
+- **Zoom badge & icon checks (`obj/ZoomBadgeAndIconCheck`):** **ALL CHECKS PASSED** (15/15 assertions) against `obj/VerifyRelease/REViceEditor.dll`:
+  - `PreviewZoomBadge` is non-hit-testable and outside `PreviewFilterHost`.
+  - **Photo** (`obj/PreviewZoomCheck/out/grid-photo-1.png`) and **Video** (`obj/PlaybackFixtures/test-720p.mp4`): rapid scrolling updates the same pill (`164%`, `opacity=1.00`), `=` updates to `194%`, `-` to `164%`, `0` shows `100%`, and the pill fades out and collapses after the hold.
+  - Visually inspected `obj/ZoomBadgeAndIconCheck/out/taskbar_icons_check.png` (`16, 24, 32, 48` on dark `#181C21` and light `#EAECEF` backgrounds), `photo_zoom_badge.png`, and `video_zoom_badge.png`.
+
+## Preview navigation (drag-to-pan, cursors, shortcuts) and updated branding
+
+Files changed: `MainWindow.PreviewZoom.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `Assets/Branding/revice-logo.png`, `Assets/Branding/revice-app.ico`, and `HANDOFF.md`.
+
+### Preview navigation
+
+- Left-click and drag on a zoomed photo or video preview (`PreviewViewport`) pans smoothly, clamped within `[vw * (1 - zoom), 0] × [vh * (1 - zoom), 0]` so media stays within view. Mouse capture tracks drags cleanly and releases on mouse-up or lost capture.
+- Hovering over a zoomed preview shows an open-hand **grab** cursor; dragging switches to a closed-hand **grabbing** cursor (both generated as crisp 16×16 in-memory `.cur` streams with fallback to `Cursors.Hand` / `Cursors.SizeAll`). Returning to fit restores the normal cursor (`null`). Crop handles keep their resize cursors and take priority over panning (`FindAncestor<Thumb>` guard).
+- Keyboard shortcuts in `OnPreviewKeyDown`: `=` (`Key.OemPlus` / `Key.Add`, no Ctrl/Alt) zooms in centered, `-` (`Key.OemMinus` / `Key.Subtract`, no Ctrl/Alt) zooms out centered, and `0` (`Key.D0` / `Key.NumPad0`, no modifiers) resets zoom and pan to centered fit. All three are inactive while typing (`TextBoxBase` / `PasswordBox`) or while any modal/menu overlay is open; `0` also defers to `RulerSlider` when a ruler has focus.
+- Crop guides and handles continue to align with zoomed and panned media via `ApplyPreviewZoomToRect(...)`. Preview navigation never modifies saved crop, export framing, or saved frame captures.
+
+### Logo & branding assets
+
+- Regenerated from the supplied `1024×1024` artwork (`image(20261230-104059).webp`, uploaded as `media_1798627334135_2046e7df.jpg`) with smooth white-background removal and color-decontamination alpha matting (trimmed to `516×631`, centered in a padded `707×707` square canvas preserving colors and proportions):
+  - `Assets/Branding/revice-logo.png` — `512×512` 32-bit ARGB transparent PNG (`118,380` bytes), embedded as `<Resource>` and displayed on the landing screen (`MainWindow.xaml`).
+  - `Assets/Branding/revice-app.ico` — multi-size 32-bit ARGB PNG-compressed Windows `.ico` (`60,248` bytes) with 7 frames: `16, 24, 32, 48, 64, 128, 256`, referenced by `<ApplicationIcon>` (`REViceEditor.csproj`), `<Resource>`, and `MainWindow.Icon` (title bar, taskbar, Alt+Tab, executable).
+- Confirmed no installer or shortcut files exist in this project.
+
+### Build and checks run
+
+- **Release build:** `dotnet build REViceEditor.csproj -c Release --no-restore` — **0 Warning(s), 0 Error(s)**.
+- **Navigation & branding verification (`obj/PreviewNavCheck`):** **ALL CHECKS PASSED** (28/28 assertions):
+  - Verified `Assets/Branding/revice-app.ico` header and all 7 frames (`16, 24, 32, 48, 64, 128, 256` @ 32bpp), `bin/Release/net8.0-windows/REViceEditor.exe` (`212,480` bytes), and `MainWindow.Icon` pack URI.
+  - Visually inspected `Assets/Branding/revice-logo.png` and `obj/PreviewNavCheck/out/landing_dark.png` / `landing_light.png` confirming crisp transparency and zero halo in both themes.
+  - Tested both **Photo** (`obj/PreviewZoomCheck/out/grid-photo-1.png`) and **Video** (`obj/PlaybackFixtures/test-720p.mp4`): fit cursor (`null`), `=` center zoom (`1.64x`) + grab cursor, `-` zoom out (`1.39x`), drag panning with distinct grabbing cursor and top-left/bottom-right edge clamps, release restores grab cursor, crop guide alignment while zoomed & panned, `CropHandleTopLeft.Cursor == Cursors.SizeNWSE`, `0` reset clears zoom/pan/cursor, and `=` ignored while Save modal is open.
+
 ## Preview mouse-wheel zoom
 
 Files added/changed: `MainWindow.PreviewZoom.cs` (new), `MainWindow.xaml`, `MainWindow.Crop.cs`, `MainWindow.Photo.cs`, `MainWindow.Playback.cs`, `MainWindow.EditorMode.cs`, and `HANDOFF.md`.

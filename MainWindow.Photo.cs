@@ -78,6 +78,7 @@ public partial class MainWindow
         ResetPreviewZoom();
         SetFilterSampleTiles(false);
         SetEditorMode(EditorMode.Image, photo.Preview, photo.Path);
+        UpdatePreviewBoxSize();
         RefreshDefaultExportName();
         RefreshAdjustedPreview();
     }

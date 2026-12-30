@@ -284,9 +284,13 @@ public partial class MainWindow
 
     private void ShowGeneralContextMenu(Point pointerInRoot)
     {
+        bool canPreviewZoom = HasPreviewMedia && !IsEmptyMode;
         var items = new List<ContextMenuEntry>
         {
             new("Open a Different File", "\uE8E5", !IsVideoLoading, () => OnOpenVideoClick(OpenVideoButton, new RoutedEventArgs())),
+            MenuSeparator,
+            new("Zoom-In", "\uE8A3", canPreviewZoom && _previewZoom < MaxPreviewZoom - 0.001, () => StepPreviewZoom(zoomIn: true)),
+            new("Zoom-Out", "\uE71F", canPreviewZoom && IsPreviewZoomed, () => StepPreviewZoom(zoomIn: false)),
             MenuSeparator,
             new("Undo Changes", "\uE7A7", CanUndo, () => Undo()),
             new("Redo Changes", "\uE7A6", CanRedo, () => Redo()),
